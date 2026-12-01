@@ -9,8 +9,8 @@ import 'account_api.dart';
 
 /// "Forgot password?" — works while signed out.
 ///
-/// 1. Type your email → we send an email with a link AND a 6-digit code.
-/// 2. Type the code here (works on any phone or computer), or tap the link.
+/// 1. Type your email → we send an email with a 6-digit code.
+/// 2. Type the code here (works on any phone or computer).
 /// 3. Choose a new password.
 ///
 /// [onDone] runs after the new password is saved (the person is signed in).
@@ -118,7 +118,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                                 ),
                               ] else ...[
                                 Text('We sent an email to ${_email.text.trim()}.\n'
-                                    'Type the 6-digit code from it, or just tap the link in the email.',
+                                    'Type the 6-digit code from it.',
                                     style: TextStyle(color: muted)),
                                 const SizedBox(height: 16),
                                 TextField(

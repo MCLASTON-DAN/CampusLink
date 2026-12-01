@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/config.dart';
+import '../update/app_update.dart';
 
 /// Talks to the database rules added in supabase/migrations/0022_*.sql:
 /// school-email checks, password reset, "create a password", the private
@@ -56,11 +57,32 @@ class AccountApi {
   // Passwords
   // ------------------------------------------------------------------
 
-  /// Sends the "reset your password" email. It holds a link and a 6-digit
-  /// code; either one works. We never say whether the email has an account,
-  /// so nobody can use this page to find out who studies here.
+  /// Asks for emails that carry a 6-digit code.
+  ///
+  /// The main client uses the PKCE flow (safer for Google sign-in). But in
+  /// PKCE mode the server saves the emailed code with a "pkce_" prefix, so a
+  /// typed code can never match and always reads "expired". Code emails are
+  /// therefore requested through this second, session-less client in the
+  /// plain flow. Checking the code still goes through the main client, so the
+  /// person ends up signed in there.
+  late final GoTrueClient _codeMailer = GoTrueClient(
+    url: '${AppConfig.supabaseUrl}/auth/v1',
+    headers: {
+      ...appVersionHeaders(),
+      'apikey': AppConfig.supabaseAnonKey,
+      'Authorization': 'Bearer ${AppConfig.supabaseAnonKey}',
+    },
+    autoRefreshToken: false,
+    flowType: AuthFlowType.implicit,
+  );
+
+  /// Sends the "reset your password" email with a 6-digit code. The email
+  /// holds no link on purpose: school mail scanners open links to check them,
+  /// which would use up the code before the student sees it. We never say
+  /// whether the email has an account, so nobody can use this page to find
+  /// out who studies here.
   Future<void> sendPasswordReset(String email) =>
-      _db.auth.resetPasswordForEmail(email.trim().toLowerCase(), redirectTo: _redirect);
+      _codeMailer.resetPasswordForEmail(email.trim().toLowerCase());
 
   /// Turns the 6-digit code from the email into a short "recovery" sign-in,
   /// so the person can then choose a new password.
