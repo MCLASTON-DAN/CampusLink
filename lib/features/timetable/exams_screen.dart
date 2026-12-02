@@ -59,7 +59,7 @@ class ExamsScreen extends ConsumerWidget {
             return const EmptyState(
               icon: Icons.event_note_rounded,
               title: 'No exams yet',
-              subtitle: 'When the Examinations office posts dates for the units on your timetable, they appear here by themselves. '
+              subtitle: 'When the Examinations office posts dates for the units you are taking or retaking, they appear here by themselves. '
                   'You can also add your own.',
             );
           }

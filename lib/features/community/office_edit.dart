@@ -65,7 +65,7 @@ class _OfficeEditState extends ConsumerState<OfficeEditScreen> {
   Widget build(BuildContext context) {
     final me = ref.watch(currentUserProvider).valueOrNull;
     final o = _o;
-    if (!(me?.isStaff ?? false)) {
+    if (!(me?.canEditDirectory ?? false)) {
       return Scaffold(appBar: AppBar(title: const Text('Edit office')), body: const EmptyState(icon: Icons.lock_outline, title: 'Staff only'));
     }
     if (o == null) return Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
@@ -177,7 +177,7 @@ class CampusesScreen extends ConsumerWidget {
     final me = ref.watch(currentUserProvider).valueOrNull;
     return Scaffold(
       appBar: AppBar(title: const Text('Campuses')),
-      floatingActionButton: (me?.isStaff ?? false)
+      floatingActionButton: (me?.canEditDirectory ?? false)
           ? FloatingActionButton.extended(onPressed: () => _edit(context, ref, null), icon: const Icon(Icons.add_location_alt), label: const Text('Add campus'))
           : null,
       body: AsyncBody(
@@ -191,8 +191,8 @@ class CampusesScreen extends ConsumerWidget {
                       title: Text(c.name),
                       subtitle: Text(c.hasLocation ? '${c.address ?? ''}\n${c.lat}, ${c.lng}' : 'Location not set'),
                       isThreeLine: c.hasLocation,
-                      trailing: (me?.isStaff ?? false) ? const Icon(Icons.edit) : null,
-                      onTap: (me?.isStaff ?? false) ? () => _edit(context, ref, c) : null,
+                      trailing: (me?.canEditDirectory ?? false) ? const Icon(Icons.edit) : null,
+                      onTap: (me?.canEditDirectory ?? false) ? () => _edit(context, ref, c) : null,
                     ),
                   ),
               ]),

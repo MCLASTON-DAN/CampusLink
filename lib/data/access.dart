@@ -6,7 +6,7 @@ import 'models.dart';
 ///
 /// * sent to an office -> that office's handlers; the super admin too unless
 ///   the office is confidential (e.g. Counselling);
-/// * at the general desk (no office yet) -> staff, so they can route it.
+/// * at the general desk (no office yet) -> full staff, so they can route it.
 bool canHandleRequest({
   required Profile? me,
   required String? officeId,
@@ -14,7 +14,7 @@ bool canHandleRequest({
   required bool confidential,
 }) {
   if (me == null) return false;
-  if (officeId == null) return me.isStaff;
+  if (officeId == null) return me.isFullStaff;
   if (myOffices.contains(officeId)) return true;
   return me.isSuperAdmin && !confidential;
 }

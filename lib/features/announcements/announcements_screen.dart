@@ -58,7 +58,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Announcements')),
-      floatingActionButton: user?.isStaff == true
+      floatingActionButton: user?.canAnnounce == true
           ? FloatingActionButton.extended(
               onPressed: () => _compose(context),
               icon: const Icon(Icons.edit_rounded),
@@ -99,7 +99,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                   return const EmptyState(icon: Icons.campaign_rounded, title: 'Nothing here yet');
                 }
                 _markSeen(shown);
-                final seenKey = user?.isStaff == true && SocialApi.instance.live ? (shown.map((a) => a.id).toList()..sort()).join(',') : '';
+                final seenKey = user?.canAnnounce == true && SocialApi.instance.live ? (shown.map((a) => a.id).toList()..sort()).join(',') : '';
                 final seen = ref.watch(_seenProvider(seenKey)).valueOrNull ?? const {};
                 return RefreshIndicator(
                   onRefresh: () async {

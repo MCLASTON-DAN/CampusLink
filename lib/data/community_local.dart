@@ -295,19 +295,37 @@ class LocalCommunity implements CommunityApi {
   Future<List<RolePreset>> rolePresets() => _tick([...kDefaultRolePresets]..sort((a, b) => a.sort.compareTo(b.sort)));
 
   @override
-  Future<String> assignRole({required String userId, required String presetKey, String? title, int? months, String? publisherId}) async {
+  Future<String> assignRole({
+    required String userId,
+    required String presetKey,
+    String? title,
+    int? months,
+    String? publisherId,
+    List<String>? units,
+  }) async {
     final r = kDefaultRolePresets.where((p) => p.key == presetKey).firstOrNull;
     if (r == null) throw CommunityException('That role does not exist.');
     if (userId == _me.id) throw CommunityException('You cannot give yourself a role.');
     final person = _demoPeople.where((p) => p.id == userId).firstOrNull;
     final name = person?.fullName ?? 'Student';
-    if (r.isAccount) {
-      if (!_me.isSuperAdmin) throw CommunityException('Only the super admin gives staff access.');
-      final staff = _list('staff_ids');
-      if (staff.any((e) => e['id'] == userId)) throw CommunityException('$name already has ${r.label} access.');
-      _put('staff_ids', [...staff, {'id': userId}]);
+    if (r.isPower || r.isAccount) {
+      if (!_me.isSuperAdmin) throw CommunityException('Only the super admin gives staff powers.');
+      final powers = _list('powers');
+      if (powers.any((e) => e['id'] == userId && e['power'] == r.power)) throw CommunityException('$name is already ${r.label}.');
+      _put('powers', [...powers, {'id': userId, 'power': r.power}]);
       await _save();
-      return '$name now has ${r.label} access.';
+      return '$name is now ${r.label}.';
+    }
+    if (r.isLecturer) {
+      if (!_me.canEditDirectory) throw CommunityException('Only the super admin or a directory editor gives the lecturer role.');
+      final codes = {for (final u in units ?? const <String>[]) normCode(u)}..removeWhere((c) => c.length < 3 || c.length > 20);
+      if (codes.isEmpty) throw CommunityException('Add at least one unit code, like BIT1101.');
+      final l = _list('lecturers');
+      final fresh = codes.where((c) => !l.any((x) => x['course_code'] == c && x['lecturer_id'] == userId)).toList();
+      if (fresh.isEmpty) throw CommunityException('$name already teaches all of those units.');
+      _put('lecturers', [...l, for (final c in fresh) {'course_code': c, 'lecturer_id': userId, 'name': name}]);
+      await _save();
+      return '$name now teaches ${(codes.toList()..sort()).join(', ')}.';
     }
     final pubs = _list('publishers').where((p) => p['kind'] == r.publisherKind && (publisherId == null || p['id'] == publisherId)).toList();
     if (pubs.isEmpty) throw CommunityException('There is no active office for this role yet.');
@@ -371,8 +389,19 @@ class LocalCommunity implements CommunityApi {
         expiresAt: m.expiresAt,
       ));
     }
-    final staff = _me.isSuperAdmin ? _list('staff_ids').map((e) => e['id'] as String).toSet() : <String>{};
-    for (final id in staff) {
+    final powers = <String, List<String>>{};
+    if (_me.isSuperAdmin) {
+      for (final e in _list('powers')) {
+        (powers[e['id'] as String] ??= []).add(e['power'] as String);
+      }
+    }
+    final units = <String, List<String>>{};
+    if (_me.canEditDirectory) {
+      for (final e in _list('lecturers')) {
+        (units[e['lecturer_id'] as String] ??= []).add(e['course_code'] as String);
+      }
+    }
+    for (final id in {...powers.keys, ...units.keys}) {
       final p = _demoPeople.where((x) => x.id == id).firstOrNull;
       names[id] ??= (p?.fullName ?? 'Student', p?.username);
     }
@@ -382,7 +411,9 @@ class LocalCommunity implements CommunityApi {
           userId: id,
           fullName: names[id]!.$1,
           username: names[id]!.$2,
-          accountRole: _me.isSuperAdmin ? (staff.contains(id) ? 'staff' : 'student') : null,
+          accountRole: _me.isSuperAdmin ? 'student' : null,
+          powers: (powers[id] ?? [])..sort(),
+          units: (units[id] ?? [])..sort(),
           offices: byUser[id] ?? const [],
         ),
     ]..sort((a, b) => a.fullName.compareTo(b.fullName));
@@ -392,7 +423,61 @@ class LocalCommunity implements CommunityApi {
   @override
   Future<void> removeStaffAccess(String userId) async {
     if (!_me.isSuperAdmin) throw CommunityException('Only the super admin can change staff access.');
-    _put('staff_ids', _list('staff_ids').where((e) => e['id'] != userId).toList());
+    _put('powers', _list('powers').where((e) => e['id'] != userId).toList());
+    await _save();
+  }
+
+  @override
+  Future<void> removeStaffPower(String userId, String power) async {
+    if (!_me.isSuperAdmin) throw CommunityException('Only the super admin can change staff powers.');
+    final before = _list('powers');
+    final after = before.where((e) => !(e['id'] == userId && e['power'] == power)).toList();
+    if (after.length == before.length) throw CommunityException('They do not have that power.');
+    _put('powers', after);
+    await _save();
+  }
+
+  @override
+  Future<void> endLecturer(String userId, {required String reason}) async {
+    if (!_me.canEditDirectory) throw CommunityException('Only the super admin or a directory editor removes lecturers.');
+    if (reason.trim().length < 3) throw CommunityException('Give a short reason.');
+    final before = _list('lecturers');
+    final after = before.where((x) => x['lecturer_id'] != userId).toList();
+    if (after.length == before.length) throw CommunityException('They are not a lecturer.');
+    _put('lecturers', after);
+    await _save();
+  }
+
+  // ---------------------------------------------------------------- my units
+  @override
+  Future<List<StudentUnit>> myUnits() =>
+      _tick(_list('units_${_me.id}').map(StudentUnit.fromMap).toList()..sort((a, b) => a.code.compareTo(b.code)));
+
+  @override
+  Future<void> setUnitStatus(String code, String status) async {
+    if (!StudentUnit.statuses.contains(status)) throw CommunityException('Unknown status');
+    final key = 'units_${_me.id}';
+    _put(key, [
+      for (final u in _list(key)) u['course_code'] == normCode(code) ? {...u, 'status': status, 'updated_at': DateTime.now().toIso8601String()} : u
+    ]);
+    await _save();
+  }
+
+  @override
+  Future<void> addUnit(String code, {String? name, String status = 'taking'}) async {
+    final c = normCode(code);
+    if (c.length < 3 || c.length > 20) throw CommunityException('Type a unit code like BIT1101.');
+    final key = 'units_${_me.id}';
+    final list = _list(key)..removeWhere((u) => u['course_code'] == c);
+    list.add(StudentUnit(code: c, name: name?.trim().isEmpty ?? true ? null : name!.trim(), status: status, updatedAt: DateTime.now()).toMap());
+    _put(key, list);
+    await _save();
+  }
+
+  @override
+  Future<void> removeUnit(String code) async {
+    final key = 'units_${_me.id}';
+    _put(key, _list(key)..removeWhere((u) => u['course_code'] == normCode(code)));
     await _save();
   }
 
@@ -661,7 +746,7 @@ class LocalCommunity implements CommunityApi {
 
   @override
   Future<List<Report>> openReports() {
-    if (!_me.isStaff) throw CommunityException('Not allowed');
+    if (!_me.canModerate) throw CommunityException('Not allowed');
     return _tick(_list('reports').where((r) => r['status'] == 'open').map(Report.fromMap).toList());
   }
 
@@ -678,7 +763,7 @@ class LocalCommunity implements CommunityApi {
     }
     String? title;
     if (targetType == 'comment') {
-      if (!_me.isStaff) throw CommunityException('Not allowed');
+      if (!_me.canModerate) throw CommunityException('Not allowed');
       final list = _list('comments');
       final i = list.indexWhere((c) => c['id'] == targetId);
       if (i < 0) throw CommunityException('Nothing found to act on');
@@ -822,7 +907,7 @@ class LocalCommunity implements CommunityApi {
 
   @override
   Future<void> saveCampus(Campus c) async {
-    if (!_me.isStaff) throw CommunityException('Only staff can edit campuses');
+    if (!_me.canEditDirectory) throw CommunityException('Only staff can edit campuses');
     final list = _list('campuses');
     final i = list.indexWhere((x) => x['id'] == c.id);
     i < 0 ? list.add(c.toMap()) : list[i] = c.toMap();
@@ -838,7 +923,7 @@ class LocalCommunity implements CommunityApi {
 
   @override
   Future<void> saveOffice(HelpOffice o) async {
-    if (!_me.isStaff) throw CommunityException('Only staff can edit offices');
+    if (!_me.canEditDirectory) throw CommunityException('Only staff can edit offices');
     if ((o.source ?? '').trim().length < 5) {
       throw CommunityException('Say where this information comes from (a document or a person)');
     }
@@ -1308,7 +1393,7 @@ class LocalCommunity implements CommunityApi {
   }) async {
     final mine = await myTeachingUnits();
     final codes = courseCodes.map((c) => c.toUpperCase().replaceAll(RegExp(r'\s+'), '')).toSet().toList();
-    if (!_me.isStaff && codes.any((c) => !mine.contains(c))) {
+    if (!_me.isSuperAdmin && codes.any((c) => !mine.contains(c))) {
       throw CommunityException('You can only send notices to units you are assigned to teach.');
     }
     final n = CourseNotice(
@@ -1341,7 +1426,7 @@ class LocalCommunity implements CommunityApi {
 
   @override
   Future<void> assignLecturer({required String userId, required String courseCode}) async {
-    if (!_me.isStaff) throw CommunityException('Only staff can assign lecturers.');
+    if (!_me.canEditDirectory) throw CommunityException('Only the super admin or a directory editor assigns lecturers.');
     final code = courseCode.toUpperCase().replaceAll(RegExp(r'\s+'), '');
     final name = userId == _me.id ? _me.fullName : (_demoPeople.where((p) => p.id == userId).firstOrNull?.fullName ?? '');
     final l = _list('lecturers')..removeWhere((x) => x['course_code'] == code && x['lecturer_id'] == userId);
@@ -1407,7 +1492,7 @@ class LocalCommunity implements CommunityApi {
 
   @override
   Future<void> closeReport(String reportId, {required bool actioned}) async {
-    if (!_me.isStaff) throw CommunityException('Only staff can close reports.');
+    if (!_me.canModerate) throw CommunityException('Only staff can close reports.');
     final r = _list('reports');
     for (final x in r) {
       if (x['id'] == reportId) x['status'] = actioned ? 'actioned' : 'dismissed';
@@ -1642,7 +1727,7 @@ class LocalCommunity implements CommunityApi {
 
   // ---------------------------------------------------------- grade checks
   bool _canReview(String code) =>
-      _me.isStaff || _list('lecturers').any((l) => l['lecturer_id'] == _me.id && l['course_code'] == normCode(code));
+      _me.isFullStaff || _list('lecturers').any((l) => l['lecturer_id'] == _me.id && l['course_code'] == normCode(code));
 
   @override
   Future<List<GradeProof>> myGradeProofs() => _tick([

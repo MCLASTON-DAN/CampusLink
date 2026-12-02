@@ -21,17 +21,23 @@ void main() {
   group('roles in one tap', () {
     test('every ready-made role is a fixed, valid bundle', () {
       for (final p in kDefaultRolePresets) {
-        if (p.isAccount) {
-          expect(p.scopes, isEmpty, reason: p.key);
-          expect(p.accountRole, 'staff', reason: p.key);
-        } else {
-          expect(p.scopes, isNotEmpty, reason: p.key);
-          expect(p.scopes.every(kScopeLabels.containsKey), isTrue, reason: p.key);
-          expect(p.defaultTitle, isNotNull, reason: p.key);
+        switch (p.grants) {
+          case 'office':
+            expect(p.scopes, isNotEmpty, reason: p.key);
+            expect(p.scopes.every(kScopeLabels.containsKey), isTrue, reason: p.key);
+            expect(p.defaultTitle, isNotNull, reason: p.key);
+          case 'power':
+            expect(p.scopes, isEmpty, reason: p.key);
+            expect(kPowerRights.containsKey(p.power), isTrue, reason: p.key);
+          case 'lecturer':
+            expect(p.scopes, isEmpty, reason: p.key);
+          default:
+            fail('unexpected role kind ${p.grants}');
         }
-        // "Lead" is exactly: can appoint others, or reaches the whole app.
-        expect(p.isLead, p.isAccount || p.scopes.contains('manage_members'), reason: p.key);
+        // "Lead" = super admin only: appoints others, or a staff power.
+        expect(p.isLead, p.isPower || p.isAccount || p.scopes.contains('manage_members'), reason: p.key);
       }
+      expect(kDefaultRolePresets.where((p) => p.isAccount), isEmpty, reason: 'the all-in-one staff role is no longer offered');
       final minister = kDefaultRolePresets.firstWhere((p) => p.key == 'guild_minister');
       expect(minister.scopes, isNot(contains('manage_members')), reason: 'a minister must never be able to appoint');
     });
@@ -59,7 +65,8 @@ void main() {
       await r.community.assignRole(userId: 'local-brian', presetKey: 'guild_minister');
       await fails(r.community.assignRole(userId: 'local-ruth', presetKey: 'guild_lead'), 'super admin');
       await fails(r.community.assignRole(userId: 'local-ruth', presetKey: 'newsroom_reporter'), 'offices you lead');
-      await fails(r.community.assignRole(userId: 'local-ruth', presetKey: 'staff'), 'super admin');
+      await fails(r.community.assignRole(userId: 'local-ruth', presetKey: 'moderator'), 'super admin');
+      await fails(r.community.assignRole(userId: 'local-ruth', presetKey: 'lecturer', units: ['BIT1101']), 'directory editor');
       final team = await r.community.team();
       expect(team.every((m) => m.accountRole == null), isTrue, reason: 'only the super admin sees account roles');
     });
@@ -71,13 +78,47 @@ void main() {
       await fails(s.community.assignRole(userId: 'local-ruth', presetKey: 'guild_minister'));
     });
 
-    test('staff access: super admin gives it once and can take it back', () async {
+    test('staff powers: super admin gives one exact power, once, and can take it back', () async {
       final r = await repoAs('super@x.ug');
-      await r.community.assignRole(userId: 'local-brian', presetKey: 'staff');
-      await fails(r.community.assignRole(userId: 'local-brian', presetKey: 'staff'), 'already');
-      expect((await r.community.team()).firstWhere((m) => m.userId == 'local-brian').hasStaffAccess, isTrue);
-      await r.community.removeStaffAccess('local-brian');
+      await r.community.assignRole(userId: 'local-brian', presetKey: 'moderator');
+      await fails(r.community.assignRole(userId: 'local-brian', presetKey: 'moderator'), 'already');
+      final t = (await r.community.team()).firstWhere((m) => m.userId == 'local-brian');
+      expect(t.powers, ['moderate'], reason: 'a moderator gets moderation only, not announcements or the directory');
+      await r.community.removeStaffPower('local-brian', 'moderate');
       expect((await r.community.team()).any((m) => m.userId == 'local-brian'), isFalse);
+      await fails(r.community.removeStaffPower('local-brian', 'moderate'), 'do not have');
+    });
+
+    test('lecturer: units with no end date; removed with a reason when they leave', () async {
+      final r = await repoAs('super@x.ug');
+      await fails(r.community.assignRole(userId: 'local-ruth', presetKey: 'lecturer', units: []), 'unit code');
+      final msg = await r.community.assignRole(userId: 'local-ruth', presetKey: 'lecturer', units: ['bit 1101', 'BSE1203']);
+      expect(msg, contains('BIT1101'));
+      await fails(r.community.assignRole(userId: 'local-ruth', presetKey: 'lecturer', units: ['BIT1101']), 'already teaches');
+      await r.community.assignRole(userId: 'local-ruth', presetKey: 'lecturer', units: ['DDA1204']);
+      final t = (await r.community.team()).firstWhere((m) => m.userId == 'local-ruth');
+      expect(t.units, ['BIT1101', 'BSE1203', 'DDA1204'], reason: 'adding units keeps the old ones');
+      await fails(r.community.endLecturer('local-ruth', reason: ''), 'reason');
+      await r.community.endLecturer('local-ruth', reason: 'Contract ended');
+      expect((await r.community.team()).any((m) => m.userId == 'local-ruth'), isFalse);
+    });
+  });
+
+  group('my units', () {
+    test('add, mark retake or finished, remove; only taking and retake get messages', () async {
+      final r = await repoAs('student@x.ug');
+      await r.community.addUnit('bit 1101', name: 'Intro to IT');
+      await r.community.addUnit('MTH1201', status: 'retake');
+      await fails(r.community.addUnit('x'), 'unit code');
+      var units = await r.community.myUnits();
+      expect(units.map((u) => u.code), ['BIT1101', 'MTH1201']);
+      expect(units.every((u) => u.getsMessages), isTrue);
+      await r.community.setUnitStatus('BIT1101', 'done');
+      units = await r.community.myUnits();
+      expect(units.firstWhere((u) => u.code == 'BIT1101').getsMessages, isFalse);
+      expect(units.firstWhere((u) => u.code == 'MTH1201').status, 'retake');
+      await r.community.removeUnit('MTH1201');
+      expect((await r.community.myUnits()).map((u) => u.code), ['BIT1101']);
     });
   });
 

@@ -188,15 +188,23 @@ class SupabaseCommunity implements CommunityApi {
       });
 
   @override
-  Future<String> assignRole({required String userId, required String presetKey, String? title, int? months, String? publisherId}) =>
+  Future<String> assignRole({
+    required String userId,
+    required String presetKey,
+    String? title,
+    int? months,
+    String? publisherId,
+    List<String>? units,
+  }) =>
       writeOnce.run(
-          'role|$presetKey|$userId',
+          'role|$presetKey|$userId|${units?.join(',')}',
           () => _guard(() async => await _client.rpc('assign_role', params: {
                 'p_user': userId,
                 'p_preset': presetKey,
                 'p_title': title,
                 'p_months': months,
                 'p_publisher': publisherId,
+                'p_units': units,
               }) as String));
 
   @override
@@ -204,6 +212,39 @@ class SupabaseCommunity implements CommunityApi {
         final rows = await _client.rpc('team_overview') as List;
         return [for (final r in rows) TeamMember.fromMap(Map<String, dynamic>.from(r as Map))];
       });
+
+  @override
+  Future<void> removeStaffPower(String userId, String power) =>
+      _guard(() => _client.rpc('remove_staff_power', params: {'p_user': userId, 'p_power': power}));
+
+  @override
+  Future<void> endLecturer(String userId, {required String reason}) =>
+      _guard(() => _client.rpc('remove_lecturer', params: {'p_user': userId, 'p_reason': reason.trim()}));
+
+  @override
+  Future<List<StudentUnit>> myUnits() => _guard(() async {
+        final rows = await _client.from('student_units').select().eq('user_id', _uid).order('course_code');
+        return rows.map(StudentUnit.fromMap).toList();
+      });
+
+  @override
+  Future<void> setUnitStatus(String code, String status) => _guard(() async {
+        if (!StudentUnit.statuses.contains(status)) throw CommunityException('Unknown status');
+        await _client.from('student_units').update({'status': status}).eq('user_id', _uid).eq('course_code', normCode(code));
+      });
+
+  @override
+  Future<void> addUnit(String code, {String? name, String status = 'taking'}) => _guard(() async {
+        final c = normCode(code);
+        if (c.length < 3 || c.length > 20) throw CommunityException('Type a unit code like BIT1101.');
+        await _client.from('student_units').upsert(
+            {'user_id': _uid, 'course_code': c, 'course_name': name?.trim(), 'status': status, 'source': 'manual'},
+            onConflict: 'user_id,course_code');
+      });
+
+  @override
+  Future<void> removeUnit(String code) =>
+      _guard(() => _client.from('student_units').delete().eq('user_id', _uid).eq('course_code', normCode(code)));
 
   @override
   Future<void> removeStaffAccess(String userId) =>

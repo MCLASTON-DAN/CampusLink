@@ -10,10 +10,11 @@ import '../../widgets/confirm_send.dart';
 import '../../widgets/badge.dart';
 import '../../widgets/person_picker.dart';
 import '../../widgets/section.dart';
+import 'my_units_screen.dart';
 
-/// Course-unit notices: from a lecturer to only the students taking that unit
-/// (found from their timetable). A unit shared by several programmes reaches
-/// all of them, and nobody else.
+/// Course-unit notices: from a lecturer to only the students taking or
+/// retaking that unit (their "My units" list). A unit shared by several
+/// programmes reaches all of them, and nobody else.
 class CoursesScreen extends ConsumerWidget {
   const CoursesScreen({super.key});
 
@@ -28,10 +29,11 @@ class CoursesScreen extends ConsumerWidget {
     final user = ref.watch(currentUserProvider).valueOrNull;
     final units = ref.watch(teachingUnitsProvider).valueOrNull ?? const [];
     final notices = ref.watch(courseNoticesProvider);
-    final hasTimetable = (ref.watch(timetableProvider).valueOrNull ?? const []).isNotEmpty;
+    final myUnits = ref.watch(myUnitsProvider).valueOrNull;
+    final active = myUnits?.where((u) => u.getsMessages).length ?? 0;
     return Scaffold(
       appBar: AppBar(title: const Text('My course units')),
-      floatingActionButton: units.isNotEmpty || (user?.isStaff ?? false)
+      floatingActionButton: units.isNotEmpty || (user?.isSuperAdmin ?? false)
           ? FloatingActionButton.extended(
               onPressed: () => context.push('/courses/new'),
               icon: const Icon(Icons.send_rounded),
@@ -49,7 +51,7 @@ class CoursesScreen extends ConsumerWidget {
                 subtitle: Text(units.join(' · ')),
               ),
             ),
-          if (user?.isStaff ?? false)
+          if (user?.canEditDirectory ?? false)
             Card(
               child: ListTile(
                 leading: const Icon(Icons.assignment_ind_rounded),
@@ -59,14 +61,18 @@ class CoursesScreen extends ConsumerWidget {
                 onTap: () => context.push('/courses/lecturers'),
               ),
             ),
-          if (!hasTimetable && units.isEmpty)
+          if (units.isEmpty)
             Card(
               child: ListTile(
-                leading: const Icon(Icons.calendar_month_rounded),
-                title: const Text('Add your timetable first'),
-                subtitle: const Text('Notices reach you for the units in your timetable.'),
+                leading: const Icon(Icons.checklist_rounded),
+                title: const Text('My units'),
+                subtitle: Text(myUnits == null
+                    ? 'Choose which units send you messages'
+                    : myUnits.isEmpty
+                        ? 'None yet: import your timetable or add your units'
+                        : 'Messages from $active unit${active == 1 ? '' : 's'} · tap to mark finished or retaking'),
                 trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => context.push('/timetable'),
+                onTap: () => context.push('/courses/units'),
               ),
             ),
           const SectionTitle('Notices'),
@@ -195,13 +201,14 @@ class _ComposeState extends ConsumerState<ComposeCourseNoticeScreen> {
   @override
   Widget build(BuildContext context) {
     final units = ref.watch(teachingUnitsProvider).valueOrNull ?? const [];
-    final staff = ref.watch(currentUserProvider).valueOrNull?.isStaff ?? false;
+    // Only lecturers (their own units) and the super admin message units.
+    final staff = ref.watch(currentUserProvider).valueOrNull?.isSuperAdmin ?? false;
     return Scaffold(
       appBar: AppBar(title: const Text('Notice to a unit')),
       body: Form(
         key: _form,
         child: PageBody(maxWidth: 720, children: [
-          const Text('Only students with these units in their timetable receive it. '
+          const Text('Only students taking or retaking these units receive it. '
               'If a unit is shared by several programmes (for example Machine Learning for BSE, BCS and BDSAI), '
               'pick every code it uses so all of them get it.'),
           const SizedBox(height: 16),

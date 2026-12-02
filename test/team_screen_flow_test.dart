@@ -53,11 +53,11 @@ void main() {
     expect(find.textContaining('Guild Minister · until'), findsOneWidget);
   });
 
-  testWidgets('staff access needs an "I trust" tick before it can be given', (tester) async {
+  testWidgets('a staff power needs an "I trust" tick before it can be given', (tester) async {
     await open(tester, 'super@x.ug');
-    await tester.ensureVisible(find.text('Staff & admin'));
+    await tester.ensureVisible(find.text('Moderator'));
     await tester.pump();
-    await tester.tap(find.text('Staff & admin'), warnIfMissed: true);
+    await tester.tap(find.text('Moderator'), warnIfMissed: true);
     await settle(tester);
     await pickRuth(tester);
     final give = find.widgetWithText(FilledButton, 'Give role');
@@ -73,7 +73,28 @@ void main() {
     expect(find.text('Guild minister'), findsOneWidget);
     expect(find.text('Guild leader'), findsNothing);
     expect(find.text('Newsroom reporter'), findsNothing);
-    expect(find.text('Staff & admin'), findsNothing);
+    expect(find.text('Moderator'), findsNothing);
+    expect(find.text('Lecturer'), findsNothing);
+  });
+
+  testWidgets('lecturer: type unit codes, see them as chips, give the role', (tester) async {
+    await open(tester, 'super@x.ug');
+    await tester.ensureVisible(find.text('Lecturer'));
+    await tester.pump();
+    await tester.tap(find.text('Lecturer'));
+    await settle(tester);
+    await pickRuth(tester);
+    final give = find.widgetWithText(FilledButton, 'Give role');
+    await tester.ensureVisible(give);
+    expect(tester.widget<FilledButton>(give).onPressed, isNull, reason: 'no units yet');
+    await tester.enterText(find.widgetWithText(TextField, 'Units they teach'), 'bit 1101, BSE1203');
+    await tester.pump();
+    expect(find.widgetWithText(Chip, 'BIT1101'), findsOneWidget);
+    expect(find.widgetWithText(Chip, 'BSE1203'), findsOneWidget);
+    await tester.ensureVisible(give);
+    await tester.tap(give);
+    await settle(tester);
+    expect(find.textContaining('now teaches BIT1101, BSE1203'), findsOneWidget);
   });
 
   testWidgets('a plain student is told it is not allowed', (tester) async {

@@ -365,7 +365,7 @@ class _CommentThreadState extends ConsumerState<CommentThread> {
                   },
                   child: const Text('Reply'),
                 ),
-                if (mine || (me?.isStaff ?? false))
+                if (mine || (me?.canModerate ?? false))
                   TextButton(style: _small, onPressed: () => _delete(c, mine), child: Text(mine ? 'Delete' : 'Remove')),
               ]),
             ]),

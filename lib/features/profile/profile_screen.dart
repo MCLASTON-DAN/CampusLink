@@ -138,7 +138,7 @@ class ProfileScreen extends ConsumerWidget {
             ),
             const ClassReminderTile(),
             ActionTile(icon: Icons.menu_book_rounded, title: 'My course units', subtitle: 'Notices from your lecturers', color: const Color(0xFFF97316), onTap: () => context.push('/courses')),
-            if (user.isStaff || (ref.watch(teachingUnitsProvider).valueOrNull?.isNotEmpty ?? false))
+            if (user.isFullStaff || (ref.watch(teachingUnitsProvider).valueOrNull?.isNotEmpty ?? false))
               ActionTile(icon: Icons.fact_check_rounded, title: 'Grade checks', subtitle: 'Tutors\' results slips to check', color: const Color(0xFF0095F6), onTap: () => context.push('/tutor-checks')),
             ActionTile(icon: Icons.privacy_tip_rounded, title: 'Privacy policy', subtitle: 'What we keep and why', color: const Color(0xFF0EA5E9), onTap: () => showPolicy(context, 'privacy')),
             ActionTile(icon: Icons.description_rounded, title: 'Terms of use', subtitle: 'Rules everyone agrees to', color: const Color(0xFF475569), onTap: () => showPolicy(context, 'terms')),
@@ -150,15 +150,15 @@ class ProfileScreen extends ConsumerWidget {
               if (user.isStaff)
                 ActionTile(icon: Icons.dashboard_rounded, title: 'Dashboard', subtitle: 'The platform at a glance', color: const Color(0xFF4F46E5), onTap: () => context.push('/dashboard')),
               ActionTile(icon: Icons.insights_rounded, title: 'View details', subtitle: 'How many people opened each post', color: const Color(0xFF0EA5E9), onTap: () => context.push('/insights')),
-              if (canManage || user.isSuperAdmin)
-                ActionTile(icon: Icons.badge_rounded, title: 'Team & roles', subtitle: 'Give guild, newsroom or staff roles in one tap', color: const Color(0xFF2E9E5B), onTap: () => context.push('/team')),
-              if (user.isStaff)
+              if (canManage || user.isSuperAdmin || user.canEditDirectory)
+                ActionTile(icon: Icons.badge_rounded, title: 'Team & roles', subtitle: 'Give office, lecturer or staff roles in one tap', color: const Color(0xFF2E9E5B), onTap: () => context.push('/team')),
+              if (user.canModerate)
                 ActionTile(icon: Icons.flag_rounded, title: 'Reports', subtitle: 'What students flagged', color: const Color(0xFFE53935), onTap: () => context.push('/reports')),
-              if (user.isStaff)
+              if (user.canModerate)
                 ActionTile(icon: Icons.report_gmailerrorred_rounded, title: 'Tutor reports', subtitle: 'Reasons and shares, per tutor', color: const Color(0xFFB91C1C), onTap: () => context.push('/tutor-reports')),
-              if (user.isStaff)
+              if (user.canEditDirectory)
                 ActionTile(icon: Icons.assignment_ind_rounded, title: 'Lecturers & units', subtitle: 'Who can message which unit', color: const Color(0xFFF97316), onTap: () => context.push('/courses/lecturers')),
-              if (user.isStaff)
+              if (user.canEditDirectory)
                 ActionTile(icon: Icons.location_city_rounded, title: 'Campuses & offices', subtitle: 'Keep places and hours correct', color: const Color(0xFF6366F1), onTap: () => context.push('/campuses')),
               if (user.isSuperAdmin)
                 ActionTile(icon: Icons.system_update_rounded, title: 'App updates', subtitle: 'Require everyone to update', color: const Color(0xFF16A34A), onTap: () => context.push('/admin/app-updates')),
@@ -455,7 +455,7 @@ class _ProfileHeader extends ConsumerWidget {
               ),
               const SizedBox(height: 8),
               Wrap(spacing: 6, runSpacing: 4, children: [
-                if (user.isSuperAdmin) const _Tag('SUPER ADMIN') else if (user.isStaff) _Tag(user.role.name.toUpperCase()),
+                if (user.isSuperAdmin) const _Tag('SUPER ADMIN') else if (user.isFullStaff) _Tag(user.role.name.toUpperCase()) else if (user.isStaff) const _Tag('STAFF'),
                 if (user.isTutor) const _Tag('TUTOR'),
                 if (user.isBuddyMentor) const _Tag('BUDDY MENTOR'),
               ]),

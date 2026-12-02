@@ -1200,6 +1200,7 @@ class RolePreset {
     required this.grants,
     this.publisherKind,
     this.accountRole,
+    this.power,
     this.scopes = const [],
     this.defaultTitle,
     this.defaultMonths = 12,
@@ -1209,17 +1210,22 @@ class RolePreset {
 
   final String key, label, description;
 
-  /// 'office' = a term in an office; 'account' = staff access for the whole app.
+  /// 'office' = a term in an office; 'power' = one staff power (moderate,
+  /// directory, announce); 'lecturer' = teaches units, no end date;
+  /// 'account' = the old all-in-one staff role (no longer offered).
   final String grants;
-  final String? publisherKind, accountRole, defaultTitle;
+  final String? publisherKind, accountRole, defaultTitle, power;
   final List<String> scopes;
   final int defaultMonths, sort;
   final String icon;
 
   bool get isAccount => grants == 'account';
+  bool get isPower => grants == 'power';
+  bool get isLecturer => grants == 'lecturer';
+  bool get isOffice => grants == 'office';
 
-  /// Lead roles can appoint others or reach the whole app: super admin only.
-  bool get isLead => isAccount || scopes.contains('manage_members');
+  /// Lead roles can appoint others or reach across the app: super admin only.
+  bool get isLead => isAccount || isPower || scopes.contains('manage_members');
 
   String? get badge => badgeForKind(publisherKind);
 
@@ -1230,6 +1236,7 @@ class RolePreset {
         grants: m['grants'] ?? 'office',
         publisherKind: m['publisher_kind'],
         accountRole: m['account_role'],
+        power: m['power'],
         scopes: _strs(m['scopes']),
         defaultTitle: m['default_title'],
         defaultMonths: (m['default_months'] as num?)?.toInt() ?? 12,
@@ -1244,6 +1251,7 @@ class RolePreset {
         'grants': grants,
         'publisher_kind': publisherKind,
         'account_role': accountRole,
+        'power': power,
         'scopes': scopes,
         'default_title': defaultTitle,
         'default_months': defaultMonths,
@@ -1315,14 +1323,54 @@ const kDefaultRolePresets = <RolePreset>[
       icon: 'administration',
       sort: 60),
   RolePreset(
-      key: 'staff',
-      label: 'Staff & admin',
+      key: 'lecturer',
+      label: 'Lecturer',
       description:
-          'University staff and lecturers. Can post announcements, close reports, edit offices and campuses, and see the dashboard.',
-      grants: 'account',
-      accountRole: 'staff',
-      icon: 'staff',
-      sort: 90),
+          'Messages the students of the units they teach and checks their results slips. Orange tick. Stays until removed.',
+      grants: 'lecturer',
+      icon: 'lecturer',
+      sort: 70),
+  RolePreset(
+      key: 'moderator',
+      label: 'Moderator',
+      description: 'Handles reports: hides or restores comments, closes reports, checks tutor reports and reads student feedback.',
+      grants: 'power',
+      power: 'moderate',
+      icon: 'moderate',
+      sort: 80),
+  RolePreset(
+      key: 'directory_editor',
+      label: 'Directory editor',
+      description: 'Keeps campus information right: edits campuses and offices, and chooses who teaches which unit.',
+      grants: 'power',
+      power: 'directory',
+      icon: 'directory',
+      sort: 82),
+  RolePreset(
+      key: 'announcer',
+      label: 'Announcer',
+      description: 'Posts university-wide announcements and quick polls for all students.',
+      grants: 'power',
+      power: 'announce',
+      icon: 'announce',
+      sort: 84),
+];
+
+/// What each staff power lets someone do, in plain words.
+const kPowerRights = <String, List<String>>{
+  'moderate': ['Hide or restore comments (with a public reason)', 'Close reports', 'Check tutor reports', 'Read student feedback'],
+  'directory': ['Edit campuses and offices', 'Choose who teaches which unit (lecturers)'],
+  'announce': ['Post university-wide announcements', 'Run quick polls for all students'],
+};
+
+/// Plain names for staff powers.
+const kPowerLabels = <String, String>{'moderate': 'Moderator', 'directory': 'Directory editor', 'announce': 'Announcer'};
+
+/// What a lecturer may do.
+const kLecturerRights = [
+  'Message the students of the units they teach',
+  'Check results slips for those units',
+  'Orange tick next to their name',
 ];
 
 /// One office role someone holds right now (part of [TeamMember]).
@@ -1366,13 +1414,27 @@ class TeamOffice {
 
 /// Someone who holds a role: staff access, office roles, or both.
 class TeamMember {
-  const TeamMember({required this.userId, required this.fullName, this.username, this.avatar, this.accountRole, this.offices = const []});
+  const TeamMember({
+    required this.userId,
+    required this.fullName,
+    this.username,
+    this.avatar,
+    this.accountRole,
+    this.powers = const [],
+    this.units = const [],
+    this.offices = const [],
+  });
   final String userId, fullName;
   final String? username, avatar;
 
   /// student | staff | admin | super_admin. Null when the viewer may not see it.
   final String? accountRole;
+
+  /// Staff powers (super admin sees these) and units taught (directory editors see these).
+  final List<String> powers, units;
   final List<TeamOffice> offices;
+
+  bool get isLecturer => units.isNotEmpty;
 
   bool get hasStaffAccess => accountRole == 'staff' || accountRole == 'admin';
   bool get isSuperAdmin => accountRole == 'super_admin';
@@ -1383,6 +1445,49 @@ class TeamMember {
         username: m['username'],
         avatar: m['avatar_path'],
         accountRole: m['account_role'],
+        powers: _strs(m['powers']),
+        units: _strs(m['units']),
         offices: [for (final o in (m['offices'] as List? ?? const [])) TeamOffice.fromMap(Map<String, dynamic>.from(o as Map))],
       );
+}
+
+/// One course unit on "My units", with where the student is with it.
+/// Course messages and exam alerts reach 'taking' and 'retake' only.
+class StudentUnit {
+  const StudentUnit({required this.code, this.name, this.status = 'taking', this.source = 'manual', this.updatedAt});
+  final String code;
+  final String? name;
+
+  /// taking | retake | done | dropped
+  final String status;
+
+  /// timetable (added by importing a timetable) | manual (typed in)
+  final String source;
+  final DateTime? updatedAt;
+
+  bool get getsMessages => status == 'taking' || status == 'retake';
+
+  static const statuses = ['taking', 'retake', 'done', 'dropped'];
+  static String label(String s) => switch (s) {
+        'taking' => 'Taking now',
+        'retake' => 'Retaking',
+        'done' => 'Finished',
+        'dropped' => 'Not needed',
+        _ => s,
+      };
+
+  factory StudentUnit.fromMap(Map<String, dynamic> m) => StudentUnit(
+        code: m['course_code'],
+        name: m['course_name'],
+        status: m['status'] ?? 'taking',
+        source: m['source'] ?? 'manual',
+        updatedAt: _dtn(m['updated_at']),
+      );
+  Map<String, dynamic> toMap() => {
+        'course_code': code,
+        'course_name': name,
+        'status': status,
+        'source': source,
+        'updated_at': updatedAt?.toIso8601String(),
+      };
 }

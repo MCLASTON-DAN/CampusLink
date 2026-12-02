@@ -86,6 +86,16 @@ class SupabaseRepository implements CampusRepository {
   Future<void>? _profileLoading;
   Future<void> _refreshProfile() => _profileLoading ??= _loadProfile().whenComplete(() => _profileLoading = null);
 
+  /// My staff powers (0035). Empty on any error: the database still decides.
+  Future<List<String>> _myPowers() async {
+    try {
+      final rows = await _client.from('staff_powers').select('power').eq('user_id', _uid);
+      return [for (final r in rows) r['power'] as String];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<void> _loadProfile() async {
     final u = _client.auth.currentUser;
     if (u == null) {
@@ -102,6 +112,7 @@ class SupabaseRepository implements CampusRepository {
         _client.from('profiles').select(profileColumns).eq('id', u.id).maybeSingle(),
         _myStudentNumber(),
         _client.from('public_profiles').select('badge, office_title, office_name').eq('id', u.id).maybeSingle(),
+        _myPowers(),
       ]);
       final row = parts[0] as Map<String, dynamic>?;
       if (row != null) row['student_number'] = parts[1] as String?;
@@ -109,7 +120,7 @@ class SupabaseRepository implements CampusRepository {
       if (row == null) {
         _user = Profile(id: u.id, fullName: u.userMetadata?['full_name'] ?? u.email ?? '');
       } else {
-        final merged = {...row, if (pub != null) ...pub};
+        final merged = {...row, if (pub != null) ...pub, 'powers': parts[3] as List<String>};
         _user = Profile.fromMap(merged);
         await _cache?.save(u.id, 'profile', [Map<String, dynamic>.from(jsonDecode(jsonEncode(merged)) as Map)]);
       }
@@ -527,7 +538,14 @@ class SupabaseRepository implements CampusRepository {
   // ---- exams ----
   @override
   Future<List<ExamEntry>> myExams() async {
-    final units = {for (final t in await timetable()) t.courseCode};
+    // Units I'm taking or retaking ("My units", 0035): a retake from an
+    // earlier year still shows its exam; a finished unit does not.
+    Set<String> units;
+    try {
+      units = {for (final c in (await _client.rpc('my_course_codes') as List)) '$c'};
+    } on PostgrestException {
+      units = {for (final t in await timetable()) t.courseCode};
+    }
     List<ExamEntry> official = [], mine = [];
     try {
       final today = DateTime.now().toIso8601String().substring(0, 10);

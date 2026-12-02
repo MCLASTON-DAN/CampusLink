@@ -47,6 +47,9 @@ class Profile {
   final String accessLevel; // guests: 'visitor' (read only) | 'member'
   final DateTime? accessUntil; // guests: when access ends (null = no end)
   final DateTime? closingAt; // asked to close the account: data goes on this date
+  /// Separate staff powers (0035): 'moderate', 'directory', 'announce'.
+  /// The old all-in-one staff role and the super admin have all three.
+  final Set<String> powers;
 
   /// What other people see: the nickname if set.
   String get shownName => (displayName ?? '').trim().isNotEmpty ? displayName! : fullName;
@@ -87,9 +90,20 @@ class Profile {
     this.accessLevel = 'member',
     this.accessUntil,
     this.closingAt,
+    this.powers = const {},
   });
 
-  bool get isStaff => role != UserRole.student;
+  /// Any staff power at all (for read-only staff screens like the dashboard).
+  bool get isStaff => role != UserRole.student || powers.isNotEmpty;
+
+  /// The old all-in-one staff role (staff, admin) or the super admin.
+  bool get isFullStaff => role != UserRole.student;
+
+  /// One exact staff power. The database checks the same rule (has_power).
+  bool hasPower(String power) => isFullStaff || powers.contains(power);
+  bool get canModerate => hasPower('moderate');
+  bool get canEditDirectory => hasPower('directory');
+  bool get canAnnounce => hasPower('announce');
   bool get isSuperAdmin => role == UserRole.superAdmin;
   bool get isFirstYear => yearOfStudy == 1;
 
@@ -144,6 +158,7 @@ class Profile {
         accessLevel: accessLevel,
         accessUntil: accessUntil,
         closingAt: closingAt,
+        powers: powers,
       );
 
   factory Profile.fromMap(Map<String, dynamic> m) => Profile(
@@ -173,6 +188,7 @@ class Profile {
         accessLevel: m['access_level'] ?? 'member',
         accessUntil: m['access_until'] == null ? null : DateTime.tryParse(m['access_until'].toString()),
         closingAt: m['closing_at'] == null ? null : DateTime.tryParse(m['closing_at'].toString()),
+        powers: _strList(m['powers']).toSet(),
       );
 
   Map<String, dynamic> toMap() => {
@@ -198,6 +214,7 @@ class Profile {
         'onboarded_at': onboardedAt?.toIso8601String(),
         'interests': interests,
         'show_studies': showStudies,
+        'powers': powers.toList(),
         'account_type': accountType,
         'access_level': accessLevel,
         'access_until': accessUntil?.toIso8601String(),

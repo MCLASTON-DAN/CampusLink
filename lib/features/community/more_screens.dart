@@ -65,9 +65,9 @@ class CommunityHubScreen extends ConsumerWidget {
         tile(Icons.gavel_rounded, 'Removal log', 'Everything removed, and why', '/moderation'),
         if (mems.isNotEmpty || (me?.isStaff ?? false)) ...[
           const Padding(padding: EdgeInsets.fromLTRB(4, 16, 4, 4), child: Text('For offices')),
-          if (mems.any((m) => m.can('manage_members')) || (me?.isSuperAdmin ?? false))
-            tile(Icons.badge_rounded, 'Team & roles', 'Give guild, newsroom or staff roles in one tap', '/team'),
-          if (me?.isStaff ?? false) tile(Icons.flag_rounded, 'Reports', 'What students flagged', '/reports'),
+          if (mems.any((m) => m.can('manage_members')) || (me?.isSuperAdmin ?? false) || (me?.canEditDirectory ?? false))
+            tile(Icons.badge_rounded, 'Team & roles', 'Give office, lecturer or staff roles in one tap', '/team'),
+          if (me?.canModerate ?? false) tile(Icons.flag_rounded, 'Reports', 'What students flagged', '/reports'),
           if (me?.isSuperAdmin ?? false) tile(Icons.approval_rounded, 'Major event requests', 'Super admin only', '/events/requests'),
         ],
       ]),

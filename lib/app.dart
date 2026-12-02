@@ -26,6 +26,7 @@ import 'features/account/welcome_screen.dart';
 import 'features/buddy/buddy_screen.dart';
 import 'features/community/policy_gate.dart';
 import 'features/courses/courses_screen.dart';
+import 'features/courses/my_units_screen.dart';
 import 'features/community/insights_screen.dart';
 import 'features/admin/admin_dashboard.dart';
 import 'features/notifications/notifications.dart';
@@ -147,6 +148,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(path: 'new', builder: (_, __) => const ComposeCourseNoticeScreen()),
               GoRoute(path: 'lecturers', builder: (_, __) => const LecturersScreen()),
+              GoRoute(path: 'units', builder: (_, __) => const MyUnitsScreen()),
             ],
           ),
           GoRoute(path: '/pulse', builder: (_, __) => const PulseScreen()),

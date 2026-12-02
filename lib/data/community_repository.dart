@@ -50,13 +50,36 @@ abstract class CommunityApi {
   /// Gives [userId] a ready-made role. Office roles last [months] (1-12) and
   /// replace any role the person already holds in that office. Returns a
   /// sentence for the screen, e.g. "Amina is now Reporter in …".
-  Future<String> assignRole({required String userId, required String presetKey, String? title, int? months, String? publisherId});
+  /// For Lecturer, [units] are the unit codes they teach (added to any they have).
+  Future<String> assignRole({
+    required String userId,
+    required String presetKey,
+    String? title,
+    int? months,
+    String? publisherId,
+    List<String>? units,
+  });
 
   /// Everyone who holds a role (super admin: all; office lead: their office).
   Future<List<TeamMember>> team();
 
   /// Super admin: back to a normal student account.
   Future<void> removeStaffAccess(String userId);
+
+  /// Super admin: take one staff power away ('moderate', 'directory', 'announce').
+  Future<void> removeStaffPower(String userId, String power);
+
+  /// Super admin or directory editor: the lecturer stops teaching every unit
+  /// (left, resigned, contract ended, let go). Old messages stay.
+  Future<void> endLecturer(String userId, {required String reason});
+
+  // ---- my units (0035) ----
+  /// My course units with status. Course messages reach taking and retake only.
+  Future<List<StudentUnit>> myUnits();
+  Future<void> setUnitStatus(String code, String status);
+  /// Adds a unit by hand (e.g. a retake from an earlier year).
+  Future<void> addUnit(String code, {String? name, String status = 'taking'});
+  Future<void> removeUnit(String code);
 
   // ---- news ----
   Future<List<Post>> posts({String? kind, int limit = 20, DateTime? before});
