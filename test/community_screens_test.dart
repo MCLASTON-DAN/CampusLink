@@ -24,6 +24,7 @@ import 'package:campuslink/features/study/group_chat_screen.dart';
 import 'package:campuslink/features/community/tutor_checks.dart';
 import 'package:campuslink/features/community/team_screen.dart';
 import 'package:campuslink/features/courses/my_units_screen.dart';
+import 'package:campuslink/features/courses/teaching_screens.dart';
 
 void main() {
   final screens = <String, Widget Function()>{
@@ -45,6 +46,9 @@ void main() {
     'members': () => const MembersScreen(),
     'team & roles': () => const TeamScreen(),
     'my units': () => const MyUnitsScreen(),
+    'my teaching': () => const TeachingScreen(),
+    'unit requests': () => const UnitRequestsScreen(),
+    'departments': () => const DepartmentsScreen(),
     'campuses': () => const CampusesScreen(),
     'home': () => const Scaffold(body: HomeScreen()),
     'feed': () => const FeedScreen(),

@@ -11,6 +11,7 @@ import '../../widgets/badge.dart';
 import '../../widgets/person_picker.dart';
 import '../../widgets/section.dart';
 import 'my_units_screen.dart';
+import 'teaching_screens.dart';
 
 /// Course-unit notices: from a lecturer to only the students taking or
 /// retaking that unit (their "My units" list). A unit shared by several
@@ -30,6 +31,7 @@ class CoursesScreen extends ConsumerWidget {
     final units = ref.watch(teachingUnitsProvider).valueOrNull ?? const [];
     final notices = ref.watch(courseNoticesProvider);
     final myUnits = ref.watch(myUnitsProvider).valueOrNull;
+    final waiting = ref.watch(unitRequestQueueProvider).valueOrNull?.length ?? 0;
     final active = myUnits?.where((u) => u.getsMessages).length ?? 0;
     return Scaffold(
       appBar: AppBar(title: const Text('My course units')),
@@ -48,7 +50,24 @@ class CoursesScreen extends ConsumerWidget {
               child: ListTile(
                 leading: const VerifiedBadge('orange', size: 22),
                 title: const Text('You teach'),
-                subtitle: Text(units.join(' · ')),
+                subtitle: Text('${units.join(' · ')}\nRequest a unit or stop teaching one'),
+                isThreeLine: true,
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('/courses/teaching'),
+              ),
+            ),
+          if (waiting > 0 || (user?.canEditDirectory ?? false))
+            Card(
+              child: ListTile(
+                leading: Badge(
+                  isLabelVisible: waiting > 0,
+                  label: Text('$waiting'),
+                  child: const Icon(Icons.how_to_reg_rounded),
+                ),
+                title: const Text('Unit requests'),
+                subtitle: Text(waiting == 0 ? 'Nothing waiting' : '$waiting waiting for your decision'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('/courses/requests'),
               ),
             ),
           if (user?.canEditDirectory ?? false)

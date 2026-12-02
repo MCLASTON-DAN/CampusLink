@@ -159,6 +159,8 @@ class ProfileScreen extends ConsumerWidget {
               if (user.canEditDirectory)
                 ActionTile(icon: Icons.assignment_ind_rounded, title: 'Lecturers & units', subtitle: 'Who can message which unit', color: const Color(0xFFF97316), onTap: () => context.push('/courses/lecturers')),
               if (user.canEditDirectory)
+                ActionTile(icon: Icons.account_tree_rounded, title: 'Departments', subtitle: 'Unit codes and heads of department', color: const Color(0xFF0D9488), onTap: () => context.push('/departments')),
+              if (user.canEditDirectory)
                 ActionTile(icon: Icons.location_city_rounded, title: 'Campuses & offices', subtitle: 'Keep places and hours correct', color: const Color(0xFF6366F1), onTap: () => context.push('/campuses')),
               if (user.isSuperAdmin)
                 ActionTile(icon: Icons.system_update_rounded, title: 'App updates', subtitle: 'Require everyone to update', color: const Color(0xFF16A34A), onTap: () => context.push('/admin/app-updates')),

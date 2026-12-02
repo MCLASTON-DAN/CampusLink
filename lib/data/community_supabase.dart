@@ -195,6 +195,7 @@ class SupabaseCommunity implements CommunityApi {
     int? months,
     String? publisherId,
     List<String>? units,
+    String? departmentId,
   }) =>
       writeOnce.run(
           'role|$presetKey|$userId|${units?.join(',')}',
@@ -205,6 +206,7 @@ class SupabaseCommunity implements CommunityApi {
                 'p_months': months,
                 'p_publisher': publisherId,
                 'p_units': units,
+                'p_department': departmentId,
               }) as String));
 
   @override
@@ -220,6 +222,68 @@ class SupabaseCommunity implements CommunityApi {
   @override
   Future<void> endLecturer(String userId, {required String reason}) =>
       _guard(() => _client.rpc('remove_lecturer', params: {'p_user': userId, 'p_reason': reason.trim()}));
+
+  @override
+  Future<List<Department>> departments() => _guard(() async {
+        final rows = await _client.from('departments').select().eq('is_active', true).order('name');
+        final heads = await _client.from('department_heads').select('department_id, user_id');
+        final names = await _people(heads.map((h) => h['user_id'] as String));
+        return [
+          for (final r in rows)
+            Department.fromMap({
+              ...r,
+              'heads': [
+                for (final h in heads)
+                  if (h['department_id'] == r['id']) {'id': h['user_id'], 'name': names[h['user_id']]?['full_name'] ?? ''},
+              ],
+            }),
+        ];
+      });
+
+  @override
+  Future<void> saveDepartment({String? id, required String name, String? faculty, required List<String> prefixes}) => _guard(() async {
+        final row = {'name': name.trim(), 'faculty': faculty?.trim(), 'unit_prefixes': prefixes};
+        if (id == null) {
+          await _client.from('departments').insert(row);
+        } else {
+          await _client.from('departments').update(row).eq('id', id);
+        }
+      });
+
+  @override
+  Future<void> removeDepartmentHead(String userId, String departmentId) =>
+      _guard(() => _client.rpc('remove_department_head', params: {'p_user': userId, 'p_department': departmentId}));
+
+  @override
+  Future<String> requestUnit(String code, {String? note}) => writeOnce.run('unitreq|${normCode(code)}',
+      () => _guard(() async => await _client.rpc('request_unit', params: {'p_code': code, 'p_note': note}) as String));
+
+  @override
+  Future<List<UnitRequest>> myUnitRequests() => _guard(() async {
+        final rows = await _client.from('unit_requests').select().eq('lecturer_id', _uid).order('created_at', ascending: false).limit(50);
+        return rows.map(UnitRequest.fromMap).toList();
+      });
+
+  @override
+  Future<void> cancelUnitRequest(String id) => _guard(() => _client.rpc('cancel_unit_request', params: {'p_id': id}));
+
+  @override
+  Future<void> dropMyUnit(String code) => _guard(() => _client.rpc('drop_my_unit', params: {'p_code': code}));
+
+  @override
+  Future<List<UnitRequest>> unitRequestQueue() => _guard(() async {
+        final rows = await _client.rpc('unit_request_queue') as List;
+        return [for (final r in rows) UnitRequest.fromMap(Map<String, dynamic>.from(r as Map))];
+      });
+
+  @override
+  Future<String> decideUnitRequest(String id, {required bool approve, String? reason}) => writeOnce.run('decide|$id',
+      () => _guard(() async =>
+          await _client.rpc('decide_unit_request', params: {'p_id': id, 'p_approve': approve, 'p_reason': reason}) as String));
+
+  @override
+  Future<void> removeLecturerUnit(String userId, String code) =>
+      _guard(() => _client.rpc('remove_lecturer_unit', params: {'p_user': userId, 'p_code': code}));
 
   @override
   Future<List<StudentUnit>> myUnits() => _guard(() async {

@@ -29,13 +29,13 @@ void main() {
           case 'power':
             expect(p.scopes, isEmpty, reason: p.key);
             expect(kPowerRights.containsKey(p.power), isTrue, reason: p.key);
-          case 'lecturer':
+          case 'lecturer' || 'department':
             expect(p.scopes, isEmpty, reason: p.key);
           default:
             fail('unexpected role kind ${p.grants}');
         }
         // "Lead" = super admin only: appoints others, or a staff power.
-        expect(p.isLead, p.isPower || p.isAccount || p.scopes.contains('manage_members'), reason: p.key);
+        expect(p.isLead, p.isPower || p.isAccount || p.isDepartment || p.scopes.contains('manage_members'), reason: p.key);
       }
       expect(kDefaultRolePresets.where((p) => p.isAccount), isEmpty, reason: 'the all-in-one staff role is no longer offered');
       final minister = kDefaultRolePresets.firstWhere((p) => p.key == 'guild_minister');

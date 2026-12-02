@@ -1223,9 +1223,11 @@ class RolePreset {
   bool get isPower => grants == 'power';
   bool get isLecturer => grants == 'lecturer';
   bool get isOffice => grants == 'office';
+  bool get isDepartment => grants == 'department';
 
-  /// Lead roles can appoint others or reach across the app: super admin only.
-  bool get isLead => isAccount || isPower || scopes.contains('manage_members');
+  /// Lead roles can appoint others, approve others, or reach across the app:
+  /// super admin only.
+  bool get isLead => isAccount || isPower || isDepartment || scopes.contains('manage_members');
 
   String? get badge => badgeForKind(publisherKind);
 
@@ -1331,6 +1333,13 @@ const kDefaultRolePresets = <RolePreset>[
       icon: 'lecturer',
       sort: 70),
   RolePreset(
+      key: 'head_of_department',
+      label: 'Head of department',
+      description: "Approves or declines lecturers' requests to teach the department's units. Up to 3 per department.",
+      grants: 'department',
+      icon: 'department',
+      sort: 75),
+  RolePreset(
       key: 'moderator',
       label: 'Moderator',
       description: 'Handles reports: hides or restores comments, closes reports, checks tutor reports and reads student feedback.',
@@ -1365,6 +1374,12 @@ const kPowerRights = <String, List<String>>{
 
 /// Plain names for staff powers.
 const kPowerLabels = <String, String>{'moderate': 'Moderator', 'directory': 'Directory editor', 'announce': 'Announcer'};
+
+/// What a head of department may do.
+const kHeadRights = [
+  "Approve or decline lecturers' requests to teach the department's units",
+  'Get a notification for each new request',
+];
 
 /// What a lecturer may do.
 const kLecturerRights = [
@@ -1423,6 +1438,7 @@ class TeamMember {
     this.powers = const [],
     this.units = const [],
     this.offices = const [],
+    this.heads = const [],
   });
   final String userId, fullName;
   final String? username, avatar;
@@ -1433,6 +1449,9 @@ class TeamMember {
   /// Staff powers (super admin sees these) and units taught (directory editors see these).
   final List<String> powers, units;
   final List<TeamOffice> offices;
+
+  /// Departments this person heads: (id, name).
+  final List<({String id, String name})> heads;
 
   bool get isLecturer => units.isNotEmpty;
 
@@ -1448,6 +1467,9 @@ class TeamMember {
         powers: _strs(m['powers']),
         units: _strs(m['units']),
         offices: [for (final o in (m['offices'] as List? ?? const [])) TeamOffice.fromMap(Map<String, dynamic>.from(o as Map))],
+        heads: [
+          for (final h in (m['heads'] as List? ?? const [])) (id: '${(h as Map)['department_id']}', name: '${h['name'] ?? ''}'),
+        ],
       );
 }
 
@@ -1489,5 +1511,91 @@ class StudentUnit {
         'status': status,
         'source': source,
         'updated_at': updatedAt?.toIso8601String(),
+      };
+}
+
+
+/// A department: owns unit-code prefixes (BIT, BSE). Requests to teach its
+/// units go to its heads (0036).
+class Department {
+  const Department({required this.id, required this.name, this.faculty, this.prefixes = const [], this.heads = const []});
+  final String id, name;
+  final String? faculty;
+  final List<String> prefixes;
+
+  /// Heads (and deputies): (user id, name).
+  final List<({String id, String name})> heads;
+
+  /// Does this department own [code]? "BIT1101" -> prefix "BIT".
+  bool owns(String code) => prefixes.contains(unitPrefix(code));
+
+  factory Department.fromMap(Map<String, dynamic> m) => Department(
+        id: m['id'],
+        name: m['name'] ?? '',
+        faculty: m['faculty'],
+        prefixes: _strs(m['unit_prefixes']),
+        heads: [for (final h in (m['heads'] as List? ?? const [])) (id: '${(h as Map)['id']}', name: '${h['name'] ?? ''}')],
+      );
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'name': name,
+        'faculty': faculty,
+        'unit_prefixes': prefixes,
+        'heads': [for (final h in heads) {'id': h.id, 'name': h.name}],
+      };
+}
+
+/// "BIT1101" -> "BIT" (the same rule as unit_prefix in the database).
+String unitPrefix(String code) => RegExp(r'^[A-Z]*').firstMatch(normCode(code))!.group(0)!;
+
+/// A lecturer asking to teach a unit (0036).
+class UnitRequest {
+  const UnitRequest({
+    required this.id,
+    required this.lecturerId,
+    required this.code,
+    this.lecturerName = '',
+    this.lecturerUsername,
+    this.note,
+    this.departmentName,
+    this.status = 'pending',
+    this.declineReason,
+    required this.createdAt,
+    this.currentUnits = const [],
+  });
+  final String id, lecturerId, code, lecturerName, status;
+  final String? lecturerUsername, note, departmentName, declineReason;
+  final DateTime createdAt;
+
+  /// Units the lecturer already teaches (shown to whoever decides).
+  final List<String> currentUnits;
+
+  bool get isPending => status == 'pending';
+
+  factory UnitRequest.fromMap(Map<String, dynamic> m) => UnitRequest(
+        id: m['id'],
+        lecturerId: m['lecturer_id'],
+        code: m['course_code'],
+        lecturerName: m['lecturer_name'] ?? '',
+        lecturerUsername: m['lecturer_username'],
+        note: m['note'],
+        departmentName: m['department_name'],
+        status: m['status'] ?? 'pending',
+        declineReason: m['decline_reason'],
+        createdAt: _dt(m['created_at']),
+        currentUnits: _strs(m['current_units']),
+      );
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'lecturer_id': lecturerId,
+        'course_code': code,
+        'lecturer_name': lecturerName,
+        'lecturer_username': lecturerUsername,
+        'note': note,
+        'department_name': departmentName,
+        'status': status,
+        'decline_reason': declineReason,
+        'created_at': createdAt.toIso8601String(),
+        'current_units': currentUnits,
       };
 }

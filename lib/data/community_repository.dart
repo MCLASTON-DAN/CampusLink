@@ -58,6 +58,7 @@ abstract class CommunityApi {
     int? months,
     String? publisherId,
     List<String>? units,
+    String? departmentId,
   });
 
   /// Everyone who holds a role (super admin: all; office lead: their office).
@@ -72,6 +73,29 @@ abstract class CommunityApi {
   /// Super admin or directory editor: the lecturer stops teaching every unit
   /// (left, resigned, contract ended, let go). Old messages stay.
   Future<void> endLecturer(String userId, {required String reason});
+
+  // ---- departments and unit requests (0036) ----
+  /// Departments with their unit prefixes and heads.
+  Future<List<Department>> departments();
+  /// Super admin or directory editor: add (no id) or change a department.
+  Future<void> saveDepartment({String? id, required String name, String? faculty, required List<String> prefixes});
+  /// Super admin: this person stops being head of [departmentId].
+  Future<void> removeDepartmentHead(String userId, String departmentId);
+
+  /// Lecturer: ask to teach a unit. Returns a sentence for the screen.
+  Future<String> requestUnit(String code, {String? note});
+  /// Lecturer: my requests, newest first.
+  Future<List<UnitRequest>> myUnitRequests();
+  Future<void> cancelUnitRequest(String id);
+  /// Lecturer: stop teaching one unit (no approval needed).
+  Future<void> dropMyUnit(String code);
+
+  /// Requests I may decide (head of department, directory editor, super admin).
+  Future<List<UnitRequest>> unitRequestQueue();
+  /// Declining needs a reason (3+ characters). Returns a sentence.
+  Future<String> decideUnitRequest(String id, {required bool approve, String? reason});
+  /// Directory editor: take one unit from a lecturer.
+  Future<void> removeLecturerUnit(String userId, String code);
 
   // ---- my units (0035) ----
   /// My course units with status. Course messages reach taking and retake only.

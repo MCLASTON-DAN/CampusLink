@@ -24,8 +24,10 @@ final rolePresetsProvider = FutureProvider.autoDispose((ref) => ref.watch(commun
 final teamProvider = FutureProvider.autoDispose((ref) => ref.watch(communityProvider).team());
 
 /// Look of each role family: the same colours as the verified ticks.
-({IconData icon, Color color}) roleLook(String? kind, {bool account = false, String? power, bool lecturer = false}) {
+({IconData icon, Color color}) roleLook(String? kind,
+    {bool account = false, String? power, bool lecturer = false, bool department = false}) {
   if (lecturer) return (icon: Icons.school_rounded, color: const Color(0xFFF2780C));
+  if (department) return (icon: Icons.account_tree_rounded, color: const Color(0xFF0D9488));
   if (power != null) {
     return switch (power) {
       'moderate' => (icon: Icons.shield_rounded, color: const Color(0xFF0B6BCB)),
@@ -43,7 +45,7 @@ final teamProvider = FutureProvider.autoDispose((ref) => ref.watch(communityProv
 }
 
 ({IconData icon, Color color}) lookOf(RolePreset p) =>
-    roleLook(p.publisherKind, account: p.isAccount, power: p.power, lecturer: p.isLecturer);
+    roleLook(p.publisherKind, account: p.isAccount, power: p.power, lecturer: p.isLecturer, department: p.isDepartment);
 
 class TeamScreen extends ConsumerStatefulWidget {
   const TeamScreen({super.key});
@@ -136,12 +138,22 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
             child: Text('Current team${team.isEmpty ? '' : ' (${team.length})'}',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
           ),
-          TextButton.icon(
-            onPressed: () => context.push('/members'),
-            icon: const Icon(Icons.tune_rounded, size: 18),
-            label: const Text('Terms & custom'),
-          ),
+          if (superAdmin || ledKinds.isNotEmpty)
+            TextButton.icon(
+              onPressed: () => context.push('/members'),
+              icon: const Icon(Icons.tune_rounded, size: 18),
+              label: const Text('Terms & custom'),
+            ),
         ]),
+        if (directory)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => context.push('/departments'),
+              icon: const Icon(Icons.account_tree_rounded, size: 18),
+              label: const Text('Departments and heads'),
+            ),
+          ),
         if (team.length > 6) ...[
           const SizedBox(height: 6),
           TextField(
@@ -207,7 +219,7 @@ class _RoleCard extends StatelessWidget {
                 child:
                     Text(preset.label, style: const TextStyle(fontWeight: FontWeight.w800), maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
-              if (preset.isLead) _Pill(preset.isOffice ? 'Lead' : 'Staff', look.color),
+              if (preset.isLead) _Pill(preset.isOffice ? 'Lead' : (preset.isDepartment ? 'Approves' : 'Staff'), look.color),
               if (preset.isLecturer) _Pill('No end date', look.color),
               Icon(Icons.add_circle_outline_rounded, color: look.color),
             ]),
@@ -266,6 +278,7 @@ class _MemberTile extends StatelessWidget {
                   if (t.hasStaffAccess) _Pill('All staff powers', roleLook(null, account: true).color),
                   for (final p in t.powers) _Pill(kPowerLabels[p] ?? p, roleLook(null, power: p).color),
                   if (t.isLecturer) _Pill('Lecturer · ${t.units.join(', ')}', roleLook(null, lecturer: true).color),
+                  for (final h in t.heads) _Pill('Head · ${h.name}', roleLook(null, department: true).color),
                   for (final o in t.offices)
                     _Pill('${o.title} · until ${DateFormat('d MMM y').format(o.expiresAt.toLocal())}', roleLook(o.publisherKind).color),
                 ]),
@@ -280,7 +293,8 @@ class _MemberTile extends StatelessWidget {
 }
 
 /// Picks a person (unless given) and gives them [preset]. True when done.
-Future<bool> giveRole(BuildContext context, WidgetRef ref, RolePreset preset, {PersonHit? person}) async {
+/// [departmentId] preselects the department for Head of department.
+Future<bool> giveRole(BuildContext context, WidgetRef ref, RolePreset preset, {PersonHit? person, String? departmentId}) async {
   final api = ref.read(communityProvider);
   final who = person ?? await pickPerson(context, api, title: 'Who gets "${preset.label}"?');
   if (who == null || !context.mounted) return false;
@@ -288,7 +302,7 @@ Future<bool> giveRole(BuildContext context, WidgetRef ref, RolePreset preset, {P
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (_) => _AssignSheet(api: api, preset: preset, person: who),
+    builder: (_) => _AssignSheet(api: api, preset: preset, person: who, departmentId: departmentId),
   );
   if (done == null || !context.mounted) return false;
   showSnack(context, done);
@@ -296,10 +310,11 @@ Future<bool> giveRole(BuildContext context, WidgetRef ref, RolePreset preset, {P
 }
 
 class _AssignSheet extends StatefulWidget {
-  const _AssignSheet({required this.api, required this.preset, required this.person});
+  const _AssignSheet({required this.api, required this.preset, required this.person, this.departmentId});
   final CommunityApi api;
   final RolePreset preset;
   final PersonHit person;
+  final String? departmentId;
   @override
   State<_AssignSheet> createState() => _AssignSheetState();
 }
@@ -308,6 +323,8 @@ class _AssignSheetState extends State<_AssignSheet> {
   late final _title = TextEditingController(text: widget.preset.defaultTitle ?? '');
   late int _months = widget.preset.defaultMonths;
   final _units = TextEditingController();
+  List<Department> _depts = const [];
+  late String? _dept = widget.departmentId;
   List<Publisher> _offices = const [];
   String? _office;
   bool _understood = false;
@@ -319,6 +336,11 @@ class _AssignSheetState extends State<_AssignSheet> {
   @override
   void initState() {
     super.initState();
+    if (p.isDepartment) {
+      widget.api.departments().then((all) {
+        if (mounted) setState(() => _depts = all);
+      }).catchError((_) {});
+    }
     if (p.isOffice) {
       widget.api.publishers().then((all) {
         if (!mounted) return;
@@ -347,6 +369,7 @@ class _AssignSheetState extends State<_AssignSheet> {
       switch (p.grants) {
         'office' => _title.text.trim().length >= 3 && _title.text.trim().length <= 80 && (_offices.length < 2 || _office != null),
         'lecturer' => _unitCodes.isNotEmpty,
+        'department' => _dept != null,
         _ => true,
       };
 
@@ -363,6 +386,7 @@ class _AssignSheetState extends State<_AssignSheet> {
         months: p.isOffice ? _months : null,
         publisherId: _offices.length > 1 ? _office : null,
         units: p.isLecturer ? _unitCodes : null,
+        departmentId: p.isDepartment ? _dept : null,
       );
       if (mounted) Navigator.pop(context, msg);
     } on CommunityException catch (e) {
@@ -379,6 +403,7 @@ class _AssignSheetState extends State<_AssignSheet> {
     final rights = switch (p.grants) {
       'power' => kPowerRights[p.power] ?? const <String>[],
       'lecturer' => kLecturerRights,
+      'department' => kHeadRights,
       'account' => const ['Every staff power: moderate, edit the directory, announce'],
       _ => [for (final s in p.scopes) kScopeLabels[s] ?? s],
     };
@@ -413,6 +438,25 @@ class _AssignSheetState extends State<_AssignSheet> {
                 Expanded(child: Text(r)),
               ]),
             ),
+          if (p.isDepartment) ...[
+            const SizedBox(height: 14),
+            if (_depts.isEmpty)
+              const Text('No departments yet. Add one first in Departments.')
+            else
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                initialValue: _depts.any((d) => d.id == _dept) ? _dept : null,
+                decoration: const InputDecoration(labelText: 'Department'),
+                items: [
+                  for (final d in _depts)
+                    DropdownMenuItem(
+                      value: d.id,
+                      child: Text('${d.name}${d.prefixes.isEmpty ? '' : ' (${d.prefixes.join(', ')})'}', overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _dept = v),
+              ),
+          ],
           if (p.isLecturer) ...[
             const SizedBox(height: 14),
             TextField(
@@ -488,14 +532,17 @@ class _AssignSheetState extends State<_AssignSheet> {
                     const Icon(Icons.warning_amber_rounded, color: Colors.amber),
                     const SizedBox(width: 8),
                     Expanded(
-                        child: Text(p.isOffice ? 'This is a lead role' : 'This is a staff power',
+                        child: Text(
+                            p.isOffice ? 'This is a lead role' : (p.isDepartment ? 'This approves lecturers' : 'This is a staff power'),
                             style: const TextStyle(fontWeight: FontWeight.w800))),
                   ]),
                   const SizedBox(height: 6),
                   Text(p.isOffice
                       ? 'They will be able to appoint and end the terms of other members of this office.'
-                      : 'It works across the whole app and has no end date. Give it only to staff you trust. '
-                          'You can take it back here at any time, and every change is logged.'),
+                      : p.isDepartment
+                          ? 'They decide which lecturers teach this department\'s units. No end date; you can remove it here.'
+                          : 'It works across the whole app and has no end date. Give it only to staff you trust. '
+                              'You can take it back here at any time, and every change is logged.'),
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
@@ -564,6 +611,12 @@ Future<bool> _manage(BuildContext context, WidgetRef ref, TeamMember t, List<Rol
             subtitle: Text('Now: ${t.units.join(', ')}'),
             onTap: () => Navigator.pop(ctx, 'units'),
           ),
+          for (final u in t.units)
+            ListTile(
+              leading: Icon(Icons.remove_circle_outline_rounded, color: roleLook(null, lecturer: true).color),
+              title: Text('Remove unit $u'),
+              onTap: () => Navigator.pop(ctx, 'unit:$u'),
+            ),
           ListTile(
             leading: Icon(Icons.person_remove_rounded, color: roleLook(null, lecturer: true).color),
             title: const Text('Remove as lecturer'),
@@ -571,6 +624,13 @@ Future<bool> _manage(BuildContext context, WidgetRef ref, TeamMember t, List<Rol
             onTap: () => Navigator.pop(ctx, 'unlecturer'),
           ),
         ],
+        if (superAdmin)
+          for (final h in t.heads)
+            ListTile(
+              leading: Icon(Icons.remove_moderator_rounded, color: roleLook(null, department: true).color),
+              title: Text('Remove as head of ${h.name}'),
+              onTap: () => Navigator.pop(ctx, 'head:${h.id}'),
+            ),
         if (superAdmin)
           for (final pw in t.powers)
             ListTile(
@@ -638,6 +698,20 @@ Future<bool> _manage(BuildContext context, WidgetRef ref, TeamMember t, List<Rol
     if (reason == null || !context.mounted) return false;
     return _try(context, () => api.endLecturer(t.userId, reason: reason), 'Lecturer removed');
   }
+  if (action.startsWith('unit:')) {
+    final u = action.substring(5);
+    final ok = await _confirm(context, 'Remove $u from ${t.fullName}?',
+        'They stop messaging $u students. Their other units stay. Messages they already sent stay.');
+    if (!ok || !context.mounted) return false;
+    return _try(context, () => api.removeLecturerUnit(t.userId, u), '$u removed');
+  }
+  if (action.startsWith('head:')) {
+    final h = t.heads.firstWhere((x) => 'head:${x.id}' == action);
+    final ok = await _confirm(context, 'Remove ${t.fullName} as head of ${h.name}?',
+        'Unit requests for ${h.name} stop going to them. With no head left, directory editors decide.');
+    if (!ok || !context.mounted) return false;
+    return _try(context, () => api.removeDepartmentHead(t.userId, h.id), 'Head removed');
+  }
   if (action.startsWith('power:')) {
     final pw = action.substring(6);
     final ok = await showDialog<bool>(
@@ -685,6 +759,24 @@ Future<bool> _manage(BuildContext context, WidgetRef ref, TeamMember t, List<Rol
   }
   return false;
 }
+
+Future<bool> _confirm(BuildContext context, String title, String body) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    ) ==
+    true;
 
 Future<bool> _try(BuildContext context, Future<void> Function() f, String ok) async {
   try {

@@ -302,6 +302,7 @@ class LocalCommunity implements CommunityApi {
     int? months,
     String? publisherId,
     List<String>? units,
+    String? departmentId,
   }) async {
     final r = kDefaultRolePresets.where((p) => p.key == presetKey).firstOrNull;
     if (r == null) throw CommunityException('That role does not exist.');
@@ -315,6 +316,21 @@ class LocalCommunity implements CommunityApi {
       _put('powers', [...powers, {'id': userId, 'power': r.power}]);
       await _save();
       return '$name is now ${r.label}.';
+    }
+    if (r.isDepartment) {
+      if (!_me.isSuperAdmin) throw CommunityException('Only the super admin appoints heads of department.');
+      final dept = _list('departments').where((d) => d['id'] == departmentId).firstOrNull;
+      if (dept == null) throw CommunityException('Pick the department.');
+      final heads = _list('heads');
+      if (heads.where((h) => h['department_id'] == dept['id']).length >= 3) {
+        throw CommunityException('${dept['name']} already has 3 heads. Remove one first.');
+      }
+      if (heads.any((h) => h['department_id'] == dept['id'] && h['user_id'] == userId)) {
+        throw CommunityException('$name is already head of ${dept['name']}.');
+      }
+      _put('heads', [...heads, {'department_id': dept['id'], 'user_id': userId, 'name': name}]);
+      await _save();
+      return '$name is now head of ${dept['name']}.';
     }
     if (r.isLecturer) {
       if (!_me.canEditDirectory) throw CommunityException('Only the super admin or a directory editor gives the lecturer role.');
@@ -401,7 +417,14 @@ class LocalCommunity implements CommunityApi {
         (units[e['lecturer_id'] as String] ??= []).add(e['course_code'] as String);
       }
     }
-    for (final id in {...powers.keys, ...units.keys}) {
+    final heads = <String, List<({String id, String name})>>{};
+    if (_me.canEditDirectory) {
+      final depts = {for (final d in _list('departments')) d['id'] as String: d['name'] as String};
+      for (final h in _list('heads')) {
+        (heads[h['user_id'] as String] ??= []).add((id: h['department_id'] as String, name: depts[h['department_id']] ?? ''));
+      }
+    }
+    for (final id in {...powers.keys, ...units.keys, ...heads.keys}) {
       final p = _demoPeople.where((x) => x.id == id).firstOrNull;
       names[id] ??= (p?.fullName ?? 'Student', p?.username);
     }
@@ -415,6 +438,7 @@ class LocalCommunity implements CommunityApi {
           powers: (powers[id] ?? [])..sort(),
           units: (units[id] ?? [])..sort(),
           offices: byUser[id] ?? const [],
+          heads: heads[id] ?? const [],
         ),
     ]..sort((a, b) => a.fullName.compareTo(b.fullName));
     return _tick(out);
@@ -444,6 +468,178 @@ class LocalCommunity implements CommunityApi {
     final before = _list('lecturers');
     final after = before.where((x) => x['lecturer_id'] != userId).toList();
     if (after.length == before.length) throw CommunityException('They are not a lecturer.');
+    _put('lecturers', after);
+    await _save();
+  }
+
+  // ---------------------------------------------------------------- departments
+  // Same rules as 0036: one department per prefix; heads decide requests for
+  // their units; directory editors decide when there is no head; the super
+  // admin always; nobody decides their own.
+
+  @override
+  Future<List<Department>> departments() {
+    final heads = _list('heads');
+    return _tick([
+      for (final d in _list('departments'))
+        Department.fromMap({
+          ...d,
+          'heads': [
+            for (final h in heads)
+              if (h['department_id'] == d['id']) {'id': h['user_id'], 'name': h['name']},
+          ],
+        }),
+    ]..sort((a, b) => a.name.compareTo(b.name)));
+  }
+
+  @override
+  Future<void> saveDepartment({String? id, required String name, String? faculty, required List<String> prefixes}) async {
+    if (!_me.canEditDirectory) throw CommunityException('You do not have permission to do that.');
+    final n = name.trim();
+    if (n.length < 3 || n.length > 80) throw CommunityException('The name must be 3 to 80 characters.');
+    final p = {for (final x in prefixes) x.trim().toUpperCase()}..removeWhere((x) => x.isEmpty);
+    if (p.any((x) => !RegExp(r'^[A-Z]{2,6}$').hasMatch(x))) throw CommunityException('Unit codes start with 2 to 6 letters, like BIT.');
+    final list = _list('departments');
+    for (final d in list) {
+      if (d['id'] != id && (d['unit_prefixes'] as List).any(p.contains)) {
+        throw CommunityException('Some of those unit codes already belong to ${d['name']}.');
+      }
+      if (d['id'] != id && d['name'] == n) throw CommunityException('That already exists.');
+    }
+    final row = {'id': id ?? _uuid.v4(), 'name': n, 'faculty': faculty?.trim(), 'unit_prefixes': (p.toList()..sort())};
+    _put('departments', [...list.where((d) => d['id'] != row['id']), row]);
+    await _save();
+  }
+
+  @override
+  Future<void> removeDepartmentHead(String userId, String departmentId) async {
+    if (!_me.isSuperAdmin) throw CommunityException('Only the super admin changes heads of department.');
+    final before = _list('heads');
+    final after = before.where((h) => !(h['user_id'] == userId && h['department_id'] == departmentId)).toList();
+    if (after.length == before.length) throw CommunityException('They are not head of that department.');
+    _put('heads', after);
+    await _save();
+  }
+
+  String? _departmentOf(String code) =>
+      _list('departments').where((d) => (d['unit_prefixes'] as List).contains(unitPrefix(code))).firstOrNull?['id'] as String?;
+
+  bool _canDecide(Map<String, dynamic> r) {
+    if (r['lecturer_id'] == _me.id) return false;
+    if (_me.isSuperAdmin) return true;
+    final dept = r['department_id'];
+    final heads = _list('heads').where((h) => h['department_id'] == dept);
+    if (dept != null && heads.any((h) => h['user_id'] == _me.id)) return true;
+    return _me.canEditDirectory && heads.isEmpty;
+  }
+
+  @override
+  Future<String> requestUnit(String code, {String? note}) async {
+    final c = normCode(code);
+    final mine = await myTeachingUnits();
+    if (mine.isEmpty) throw CommunityException('Only lecturers can ask for units. Ask the super admin to add you as a lecturer first.');
+    if (c.length < 3 || c.length > 20 || unitPrefix(c).isEmpty) throw CommunityException('Type a unit code like BIT1101.');
+    if (mine.contains(c)) throw CommunityException('You already teach $c.');
+    final reqs = _list('unit_requests').where((r) => r['lecturer_id'] == _me.id).toList();
+    if (reqs.any((r) => r['course_code'] == c && r['status'] == 'pending')) throw CommunityException('You already asked for $c. Wait for the answer.');
+    if (reqs.where((r) => r['status'] == 'pending').length >= 10) {
+      throw CommunityException('You have 10 requests waiting. Wait for answers before asking for more.');
+    }
+    final weekAgo = DateTime.now().subtract(const Duration(days: 7));
+    if (reqs.any((r) => r['course_code'] == c && r['status'] == 'declined' && DateTime.parse(r['decided_at']).isAfter(weekAgo))) {
+      throw CommunityException('$c was declined less than 7 days ago. Talk to your head of department first.');
+    }
+    _put('unit_requests', [
+      ..._list('unit_requests'),
+      {
+        ...UnitRequest(
+          id: _uuid.v4(),
+          lecturerId: _me.id,
+          code: c,
+          lecturerName: _me.fullName,
+          lecturerUsername: _me.username,
+          note: (note ?? '').trim().isEmpty ? null : note!.trim(),
+          createdAt: DateTime.now(),
+        ).toMap(),
+        'department_id': _departmentOf(c),
+      },
+    ]);
+    await _save();
+    return 'Asked for $c. You will get a notification when it is decided.';
+  }
+
+  @override
+  Future<List<UnitRequest>> myUnitRequests() => _tick(_list('unit_requests')
+      .where((r) => r['lecturer_id'] == _me.id)
+      .map(UnitRequest.fromMap)
+      .toList()
+      .reversed
+      .toList());
+
+  @override
+  Future<void> cancelUnitRequest(String id) async {
+    final list = _list('unit_requests');
+    final i = list.indexWhere((r) => r['id'] == id && r['lecturer_id'] == _me.id && r['status'] == 'pending');
+    if (i < 0) throw CommunityException('That request is no longer waiting.');
+    list[i] = {...list[i], 'status': 'cancelled', 'decided_at': DateTime.now().toIso8601String()};
+    _put('unit_requests', list);
+    await _save();
+  }
+
+  @override
+  Future<void> dropMyUnit(String code) async {
+    final before = _list('lecturers');
+    final after = before.where((x) => !(x['lecturer_id'] == _me.id && x['course_code'] == normCode(code))).toList();
+    if (after.length == before.length) throw CommunityException('You do not teach that unit.');
+    _put('lecturers', after);
+    await _save();
+  }
+
+  @override
+  Future<List<UnitRequest>> unitRequestQueue() {
+    final depts = {for (final d in _list('departments')) d['id'] as String: d['name'] as String};
+    final lect = _list('lecturers');
+    return _tick([
+      for (final r in _list('unit_requests'))
+        if (r['status'] == 'pending' && _canDecide(r))
+          UnitRequest.fromMap({
+            ...r,
+            'department_name': depts[r['department_id']],
+            'current_units': [for (final l in lect) if (l['lecturer_id'] == r['lecturer_id']) l['course_code']],
+          }),
+    ]);
+  }
+
+  @override
+  Future<String> decideUnitRequest(String id, {required bool approve, String? reason}) async {
+    final list = _list('unit_requests');
+    final i = list.indexWhere((r) => r['id'] == id);
+    if (i < 0 || list[i]['status'] != 'pending') throw CommunityException('That request is no longer waiting.');
+    final r = list[i];
+    if (!_canDecide(r)) throw CommunityException('Only the head of this department decides this request.');
+    final who = r['lecturer_name'] as String? ?? 'The lecturer';
+    if (approve) {
+      final l = _list('lecturers');
+      if (!l.any((x) => x['lecturer_id'] == r['lecturer_id'])) throw CommunityException('$who is no longer a lecturer.');
+      _put('lecturers', [...l, {'course_code': r['course_code'], 'lecturer_id': r['lecturer_id'], 'name': who}]);
+      list[i] = {...r, 'status': 'approved', 'decided_at': DateTime.now().toIso8601String()};
+      _put('unit_requests', list);
+      await _save();
+      return '$who now teaches ${r['course_code']}.';
+    }
+    if ((reason ?? '').trim().length < 3) throw CommunityException('Give a short reason for declining.');
+    list[i] = {...r, 'status': 'declined', 'decline_reason': reason!.trim(), 'decided_at': DateTime.now().toIso8601String()};
+    _put('unit_requests', list);
+    await _save();
+    return 'Declined. $who was told why.';
+  }
+
+  @override
+  Future<void> removeLecturerUnit(String userId, String code) async {
+    if (!_me.canEditDirectory) throw CommunityException("Only the super admin or a directory editor changes lecturers' units.");
+    final before = _list('lecturers');
+    final after = before.where((x) => !(x['lecturer_id'] == userId && x['course_code'] == normCode(code))).toList();
+    if (after.length == before.length) throw CommunityException('They do not teach that unit.');
     _put('lecturers', after);
     await _save();
   }
