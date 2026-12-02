@@ -79,9 +79,15 @@ jobs:
             cp build/app/outputs/flutter-apk/app-release.apk campuslink-$1.apk
           done
           ls -lh campuslink*.apk
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
           # The app reads this to offer the update: the SHA-256 lets the phone
           # check it downloaded the genuine file; notes fill "What's new".
-          BUILD=$BUILD URL="https://github.com/${{ github.repository }}/releases/download/android-latest/campuslink.apk" \
+          # Every URL points at this build's own release (android-build-N),
+          # whose files never change. The old way pointed at android-latest,
+          # whose files are replaced by each new build: a phone that read the
+          # old version.json then downloaded the new APK, the checksum could
+          # not match, and the update failed.
+          BUILD=$BUILD URL="https://github.com/${{ github.repository }}/releases/download/android-build-$BUILD/campuslink.apk" \
           python3 - <<'PY'
           import hashlib, json, os
           apk = open('campuslink.apk', 'rb').read()
@@ -103,6 +109,21 @@ jobs:
           PY
           cat version.json
 
+      # 1. This build's own release: its files are never replaced.
+      - name: Publish this build (files that never change)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-build-${{ env.BUILD }}
+          name: CampusLink for Android 1.0.${{ env.BUILD }}
+          body: Build 1.0.${{ env.BUILD }}, used by in-app updates. For a normal download use the "latest" release.
+          prerelease: true
+          make_latest: false
+          files: |
+            campuslink.apk
+            campuslink-arm64-v8a.apk
+            campuslink-armeabi-v7a.apk
+
+      # 2. The fixed website link and version.json, which now name the files above.
       - name: Publish to the "android-latest" release
         uses: softprops/action-gh-release@v2
         with:
@@ -117,3 +138,13 @@ jobs:
             campuslink-armeabi-v7a.apk
             version.json
           make_latest: true
+
+      # 3. Keep the last 5 build releases (a phone that saw an older
+      # version.json can still finish its download), delete older ones.
+      - name: Remove old build releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "${{ github.repository }}" --limit 200 --json tagName --jq '.[].tagName' \
+            | grep '^android-build-' | sort -t- -k3 -n -r | tail -n +6 \
+            | while read -r tag; do gh release delete "$tag" --repo "${{ github.repository }}" --cleanup-tag --yes; done

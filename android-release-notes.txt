@@ -1,2 +1,5 @@
-Sign-in alerts only for new devices: phones and browsers you've used before are remembered
-Signing a device out from Your devices also forgets it
+Team & roles: give guild, newsroom, lecturer or staff roles in one tap
+My units: choose which units send you messages, including retakes
+Lecturers can request units; heads of department approve
+Password reset finishes properly and signs out other devices
+Updates download reliably, even while a newer one is being published
