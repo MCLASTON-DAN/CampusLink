@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/config.dart';
 import '../update/app_update.dart';
+import 'password_reset_gate.dart';
 
 /// Talks to the database rules added in supabase/migrations/0022_*.sql:
 /// school-email checks, password reset, "create a password", the private
@@ -86,8 +87,13 @@ class AccountApi {
 
   /// Turns the 6-digit code from the email into a short "recovery" sign-in,
   /// so the person can then choose a new password.
-  Future<void> verifyResetCode(String email, String code) =>
-      _db.auth.verifyOTP(type: OtpType.recovery, email: email.trim().toLowerCase(), token: code.trim());
+  /// From here until the new password is saved, the app shows only
+  /// "Choose a new password" (see [PasswordResetGate]).
+  Future<void> verifyResetCode(String email, String code) async {
+    final res = await _db.auth.verifyOTP(type: OtpType.recovery, email: email.trim().toLowerCase(), token: code.trim());
+    final id = res.user?.id ?? _db.auth.currentUser?.id;
+    if (id != null) await PasswordResetGate.instance.start(id);
+  }
 
   /// Sets or changes the password of whoever is signed in. Works for Google
   /// accounts too: afterwards they can sign in with email + password as well.

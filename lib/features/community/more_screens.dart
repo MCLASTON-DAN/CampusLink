@@ -66,7 +66,7 @@ class CommunityHubScreen extends ConsumerWidget {
         if (mems.isNotEmpty || (me?.isStaff ?? false)) ...[
           const Padding(padding: EdgeInsets.fromLTRB(4, 16, 4, 4), child: Text('For offices')),
           if (mems.any((m) => m.can('manage_members')) || (me?.isSuperAdmin ?? false))
-            tile(Icons.badge_rounded, 'Office members', 'Appoint people, up to 12 months', '/members'),
+            tile(Icons.badge_rounded, 'Team & roles', 'Give guild, newsroom or staff roles in one tap', '/team'),
           if (me?.isStaff ?? false) tile(Icons.flag_rounded, 'Reports', 'What students flagged', '/reports'),
           if (me?.isSuperAdmin ?? false) tile(Icons.approval_rounded, 'Major event requests', 'Super admin only', '/events/requests'),
         ],

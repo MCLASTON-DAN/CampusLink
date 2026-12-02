@@ -11,7 +11,10 @@ import '../../widgets/common.dart';
 import '../account/account_api.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.notice});
+
+  /// A short message from the step before, e.g. 'password-changed'.
+  final String? notice;
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -221,6 +224,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with SingleTickerProv
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (widget.notice == 'password-changed' && !_signup) ...[
+                  const _Notice(
+                    icon: Icons.verified_user_rounded,
+                    text: 'Password changed. Sign in with your new password. '
+                        'Any other phone or browser on your account was signed out.',
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 Text(_signup ? 'Create your account' : 'Welcome back',
                     style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
                 const SizedBox(height: 4),
@@ -437,4 +448,28 @@ class _GoogleButton extends StatelessWidget {
           const Text('Continue with Google', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
         ]),
       );
+}
+
+/// A green "done" note shown on top of the sign-in form.
+class _Notice extends StatelessWidget {
+  const _Notice({required this.icon, required this.text});
+  final IconData icon;
+  final String text;
+  @override
+  Widget build(BuildContext context) {
+    const green = Color(0xFF14A44D);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: green.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: green.withValues(alpha: 0.4)),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: green),
+        const SizedBox(width: 10),
+        Expanded(child: Text(text)),
+      ]),
+    );
+  }
 }

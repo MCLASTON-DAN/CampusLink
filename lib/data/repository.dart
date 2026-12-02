@@ -23,7 +23,9 @@ abstract class CampusRepository {
   /// Opens Google sign-in. On the web the page reloads signed in; on phones
   /// the app reopens through the login-callback link.
   Future<void> signInWithGoogle();
-  Future<void> signOut();
+  /// [everywhere]: also sign out every other phone and browser (after a
+  /// password reset, so whoever knew the old password is locked out).
+  Future<void> signOut({bool everywhere = false});
   Future<Profile> updateProfile(Profile p);
 
   // ---- announcements ----

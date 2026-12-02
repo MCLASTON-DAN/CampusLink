@@ -1,23 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 import '../../core/theme.dart';
 import '../../widgets/common.dart';
+import '../../data/providers.dart';
 import 'account_api.dart';
+import 'password_reset_gate.dart';
 
 /// "Forgot password?" — works while signed out.
 ///
 /// 1. Type your email → we send an email with a 6-digit code.
 /// 2. Type the code here (works on any phone or computer).
-/// 3. Choose a new password.
-///
-/// [onDone] runs after the new password is saved (the person is signed in).
+/// 3. The right code signs you in "for recovery" and [PasswordResetGate]
+///    takes you to [SetNewPasswordScreen]: new password, type it again, save,
+///    then sign in again with it.
 class ForgotPasswordScreen extends StatefulWidget {
-  const ForgotPasswordScreen({super.key, this.initialEmail = '', this.onDone});
+  const ForgotPasswordScreen({super.key, this.initialEmail = ''});
   final String initialEmail;
-  final VoidCallback? onDone;
 
   @override
   State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
@@ -27,7 +29,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _api = AccountApi.instance;
   late final _email = TextEditingController(text: widget.initialEmail);
   final _code = TextEditingController();
-  int _step = 0; // 0 email, 1 code, 2 new password
+  int _step = 0; // 0 email, 1 code (step 2 is SetNewPasswordScreen)
   bool _busy = false;
   String? _error;
   DateTime? _sentAt;
@@ -65,10 +67,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   Future<void> _verify() async {
     if (!RegExp(r'^\d{6}$').hasMatch(_code.text.trim())) return setState(() => _error = 'Type the 6 numbers from the email.');
-    await _run(() async {
-      await _api.verifyResetCode(_email.text, _code.text);
-      setState(() => _step = 2);
-    });
+    // On success the router moves to "Choose a new password" by itself.
+    await _run(() => _api.verifyResetCode(_email.text, _code.text));
   }
 
   bool get _canResend => _sentAt == null || DateTime.now().difference(_sentAt!) > const Duration(seconds: 60);
@@ -88,84 +88,70 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 padding: const EdgeInsets.all(22),
                 child: !_api.available
                     ? const Text('Password reset works in the live app, not in demo mode.')
-                    : _step == 2
-                        ? NewPasswordForm(
-                            email: _email.text,
-                            title: 'Choose a new password',
-                            onSaved: () {
-                              showSnack(context, 'Password changed. You are signed in.');
-                              widget.onDone?.call();
-                              if (widget.onDone == null) Navigator.of(context).maybePop();
-                            },
-                          )
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _Steps(current: _step),
-                              const SizedBox(height: 16),
-                              if (_step == 0) ...[
-                                Text('Type your school email. We will send you a code to reset your password.',
-                                    style: TextStyle(color: muted)),
-                                const SizedBox(height: 16),
-                                TextField(
-                                  controller: _email,
-                                  keyboardType: TextInputType.emailAddress,
-                                  autofillHints: const [AutofillHints.email],
-                                  decoration: const InputDecoration(
-                                      labelText: 'School email', prefixIcon: Icon(Icons.alternate_email)),
-                                  onSubmitted: (_) => _send(),
-                                ),
-                              ] else ...[
-                                Text('We sent an email to ${_email.text.trim()}.\n'
-                                    'Type the 6-digit code from it.',
-                                    style: TextStyle(color: muted)),
-                                const SizedBox(height: 16),
-                                TextField(
-                                  controller: _code,
-                                  keyboardType: TextInputType.number,
-                                  autofillHints: const [AutofillHints.oneTimeCode],
-                                  inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
-                                  style: const TextStyle(fontSize: 22, letterSpacing: 8, fontWeight: FontWeight.w700),
-                                  textAlign: TextAlign.center,
-                                  decoration: const InputDecoration(hintText: '••••••'),
-                                  onSubmitted: (_) => _verify(),
-                                ),
-                                const SizedBox(height: 6),
-                                Text("No email after 2 minutes? Check Spam or Promotions.",
-                                    style: Theme.of(context).textTheme.bodySmall),
-                              ],
-                              if (_error != null) ...[
-                                const SizedBox(height: 12),
-                                _ErrorText(_error!),
-                              ],
-                              const SizedBox(height: 18),
-                              FilledButton(
-                                onPressed: _busy ? null : (_step == 0 ? _send : _verify),
-                                child: _busy
-                                    ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                                    : Text(_step == 0 ? 'Send code' : 'Check code'),
-                              ),
-                              if (_step == 1)
-                                TextButton(
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _canResend
-                                          ? _send()
-                                          : setState(() => _error = 'Wait a minute before asking for another email.'),
-                                  child: const Text('Send a new code'),
-                                ),
-                              if (_step == 1)
-                                TextButton(
-                                  onPressed: () => setState(() {
-                                    _step = 0;
-                                    _code.clear();
-                                    _error = null;
-                                  }),
-                                  child: const Text('Use a different email'),
-                                ),
-                            ],
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ResetSteps(current: _step),
+                          const SizedBox(height: 16),
+                          if (_step == 0) ...[
+                            Text('Type your school email. We will send you a code to reset your password.', style: TextStyle(color: muted)),
+                            const SizedBox(height: 16),
+                            TextField(
+                              controller: _email,
+                              keyboardType: TextInputType.emailAddress,
+                              autofillHints: const [AutofillHints.email],
+                              decoration: const InputDecoration(labelText: 'School email', prefixIcon: Icon(Icons.alternate_email)),
+                              onSubmitted: (_) => _send(),
+                            ),
+                          ] else ...[
+                            Text(
+                                'We sent an email to ${_email.text.trim()}.\n'
+                                'Type the 6-digit code from it.',
+                                style: TextStyle(color: muted)),
+                            const SizedBox(height: 16),
+                            TextField(
+                              controller: _code,
+                              keyboardType: TextInputType.number,
+                              autofillHints: const [AutofillHints.oneTimeCode],
+                              inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+                              style: const TextStyle(fontSize: 22, letterSpacing: 8, fontWeight: FontWeight.w700),
+                              textAlign: TextAlign.center,
+                              decoration: const InputDecoration(hintText: '••••••'),
+                              onSubmitted: (_) => _verify(),
+                            ),
+                            const SizedBox(height: 6),
+                            Text("No email after 2 minutes? Check Spam or Promotions.", style: Theme.of(context).textTheme.bodySmall),
+                          ],
+                          if (_error != null) ...[
+                            const SizedBox(height: 12),
+                            _ErrorText(_error!),
+                          ],
+                          const SizedBox(height: 18),
+                          FilledButton(
+                            onPressed: _busy ? null : (_step == 0 ? _send : _verify),
+                            child: _busy
+                                ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                                : Text(_step == 0 ? 'Send code' : 'Check code'),
                           ),
+                          if (_step == 1)
+                            TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _canResend ? _send() : setState(() => _error = 'Wait a minute before asking for another email.'),
+                              child: const Text('Send a new code'),
+                            ),
+                          if (_step == 1)
+                            TextButton(
+                              onPressed: () => setState(() {
+                                _step = 0;
+                                _code.clear();
+                                _error = null;
+                              }),
+                              child: const Text('Use a different email'),
+                            ),
+                        ],
+                      ),
               ),
             ),
           ),
@@ -314,17 +300,17 @@ class _NewPasswordFormState extends State<NewPasswordForm> {
         const SizedBox(height: 18),
         FilledButton(
           onPressed: _busy ? null : _save,
-          child: _busy
-              ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Text('Save password'),
+          child:
+              _busy ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Save password'),
         ),
       ],
     );
   }
 }
 
-class _Steps extends StatelessWidget {
-  const _Steps({required this.current});
+/// Email → Code → Password, shown on top of every reset step.
+class ResetSteps extends StatelessWidget {
+  const ResetSteps({super.key, required this.current});
   final int current;
   @override
   Widget build(BuildContext context) {
@@ -355,39 +341,71 @@ class _ErrorText extends StatelessWidget {
       ]);
 }
 
-
-/// Opened by the reset link or code. Asks for the new password.
-class SetNewPasswordScreen extends StatelessWidget {
+/// Last step of a reset (code or link): new password, type it again, save.
+/// Saving signs this account out everywhere, so whoever knew the old password
+/// is locked out, and the person signs in again with the new one.
+class SetNewPasswordScreen extends ConsumerStatefulWidget {
   const SetNewPasswordScreen({super.key});
+  @override
+  ConsumerState<SetNewPasswordScreen> createState() => _SetNewPasswordScreenState();
+}
+
+class _SetNewPasswordScreenState extends ConsumerState<SetNewPasswordScreen> {
+  bool _leaving = false;
+
+  /// Ends the reset: signs out (everywhere after a change) and opens sign-in.
+  Future<void> _finish({required bool changed}) async {
+    setState(() => _leaving = true);
+    try {
+      await ref.read(repositoryProvider).signOut(everywhere: changed);
+    } catch (_) {/* the local sign-out still happens */}
+    await PasswordResetGate.instance.clear();
+    if (mounted) context.go(changed ? '/login?notice=password-changed' : '/login');
+  }
 
   @override
   Widget build(BuildContext context) {
     final api = AccountApi.instance;
     final session = api.available ? Supabase.instance.client.auth.currentSession : null;
-    return Scaffold(
-      appBar: AppBar(title: const Text('New password')),
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(22),
-                child: session == null
-                    ? Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        const Text('This reset link has expired or was already used.'),
-                        const SizedBox(height: 14),
-                        FilledButton(onPressed: () => context.go('/forgot-password'), child: const Text('Send a new code')),
-                      ])
-                    : NewPasswordForm(
-                        email: session.user.email,
-                        title: 'Choose a new password',
-                        onSaved: () {
-                          showSnack(context, 'Password changed. You are signed in.');
-                          context.go('/home');
-                        },
-                      ),
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Reset password'), automaticallyImplyLeading: false),
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(22),
+                  child: session == null
+                      ? Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          const Text('This reset has expired or was already used.'),
+                          const SizedBox(height: 14),
+                          FilledButton(onPressed: () => context.go('/forgot-password'), child: const Text('Send a new code')),
+                          TextButton(onPressed: () => context.go('/login'), child: const Text('Back to sign in')),
+                        ])
+                      : _leaving
+                          ? const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
+                          : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                              const ResetSteps(current: 2),
+                              const SizedBox(height: 16),
+                              NewPasswordForm(
+                                email: session.user.email,
+                                title: 'Choose a new password',
+                                intro: 'For ${session.user.email}. After saving, you sign in again with the new password, '
+                                    'and any other phone or browser signed in to this account is signed out.',
+                                onSaved: () => _finish(changed: true),
+                              ),
+                              const SizedBox(height: 6),
+                              TextButton(
+                                onPressed: () => _finish(changed: false),
+                                child: Text('Cancel reset', style: TextStyle(color: muted)),
+                              ),
+                            ]),
+                ),
               ),
             ),
           ),

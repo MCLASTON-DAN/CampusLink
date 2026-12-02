@@ -43,6 +43,21 @@ abstract class CommunityApi {
   /// Public record of terms that ended early or by removal, with reasons.
   Future<List<Membership>> officeHistory();
 
+  // ---- roles in one tap (0034) ----
+  /// Ready-made roles, in display order.
+  Future<List<RolePreset>> rolePresets();
+
+  /// Gives [userId] a ready-made role. Office roles last [months] (1-12) and
+  /// replace any role the person already holds in that office. Returns a
+  /// sentence for the screen, e.g. "Amina is now Reporter in …".
+  Future<String> assignRole({required String userId, required String presetKey, String? title, int? months, String? publisherId});
+
+  /// Everyone who holds a role (super admin: all; office lead: their office).
+  Future<List<TeamMember>> team();
+
+  /// Super admin: back to a normal student account.
+  Future<void> removeStaffAccess(String userId);
+
   // ---- news ----
   Future<List<Post>> posts({String? kind, int limit = 20, DateTime? before});
   Future<Post?> post(String id);

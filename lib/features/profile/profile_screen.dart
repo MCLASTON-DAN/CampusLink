@@ -151,7 +151,7 @@ class ProfileScreen extends ConsumerWidget {
                 ActionTile(icon: Icons.dashboard_rounded, title: 'Dashboard', subtitle: 'The platform at a glance', color: const Color(0xFF4F46E5), onTap: () => context.push('/dashboard')),
               ActionTile(icon: Icons.insights_rounded, title: 'View details', subtitle: 'How many people opened each post', color: const Color(0xFF0EA5E9), onTap: () => context.push('/insights')),
               if (canManage || user.isSuperAdmin)
-                ActionTile(icon: Icons.badge_rounded, title: 'Office members', subtitle: 'Appoint people, terms up to 12 months', color: const Color(0xFF2E9E5B), onTap: () => context.push('/members')),
+                ActionTile(icon: Icons.badge_rounded, title: 'Team & roles', subtitle: 'Give guild, newsroom or staff roles in one tap', color: const Color(0xFF2E9E5B), onTap: () => context.push('/team')),
               if (user.isStaff)
                 ActionTile(icon: Icons.flag_rounded, title: 'Reports', subtitle: 'What students flagged', color: const Color(0xFFE53935), onTap: () => context.push('/reports')),
               if (user.isStaff)

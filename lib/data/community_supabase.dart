@@ -182,6 +182,34 @@ class SupabaseCommunity implements CommunityApi {
       });
 
   @override
+  Future<List<RolePreset>> rolePresets() => _guard(() async {
+        final rows = await _client.from('role_presets').select().eq('is_active', true).order('sort');
+        return rows.map(RolePreset.fromMap).toList();
+      });
+
+  @override
+  Future<String> assignRole({required String userId, required String presetKey, String? title, int? months, String? publisherId}) =>
+      writeOnce.run(
+          'role|$presetKey|$userId',
+          () => _guard(() async => await _client.rpc('assign_role', params: {
+                'p_user': userId,
+                'p_preset': presetKey,
+                'p_title': title,
+                'p_months': months,
+                'p_publisher': publisherId,
+              }) as String));
+
+  @override
+  Future<List<TeamMember>> team() => _guard(() async {
+        final rows = await _client.rpc('team_overview') as List;
+        return [for (final r in rows) TeamMember.fromMap(Map<String, dynamic>.from(r as Map))];
+      });
+
+  @override
+  Future<void> removeStaffAccess(String userId) =>
+      writeOnce.run('unstaff|$userId', () => _guard(() => _client.rpc('remove_staff_access', params: {'p_user': userId})));
+
+  @override
   Future<List<PersonHit>> searchPeople(String query) => _guard(() async {
         if (query.trim().replaceAll('@', '').length < 2) return <PersonHit>[];
         final rows = await _client.rpc('search_people', params: {'p_query': query}) as List;

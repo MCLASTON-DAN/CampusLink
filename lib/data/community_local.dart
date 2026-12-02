@@ -287,6 +287,115 @@ class LocalCommunity implements CommunityApi {
   Future<List<Membership>> officeHistory() =>
       _tick(_list('members').map(Membership.fromMap).where((m) => m.revokedAt != null).toList().reversed.toList());
 
+  // ---------------------------------------------------------------- roles
+  // Same rules as assign_role in 0034: the role bundle is fixed; only the
+  // super admin gives lead roles and staff access; one role per office.
+
+  @override
+  Future<List<RolePreset>> rolePresets() => _tick([...kDefaultRolePresets]..sort((a, b) => a.sort.compareTo(b.sort)));
+
+  @override
+  Future<String> assignRole({required String userId, required String presetKey, String? title, int? months, String? publisherId}) async {
+    final r = kDefaultRolePresets.where((p) => p.key == presetKey).firstOrNull;
+    if (r == null) throw CommunityException('That role does not exist.');
+    if (userId == _me.id) throw CommunityException('You cannot give yourself a role.');
+    final person = _demoPeople.where((p) => p.id == userId).firstOrNull;
+    final name = person?.fullName ?? 'Student';
+    if (r.isAccount) {
+      if (!_me.isSuperAdmin) throw CommunityException('Only the super admin gives staff access.');
+      final staff = _list('staff_ids');
+      if (staff.any((e) => e['id'] == userId)) throw CommunityException('$name already has ${r.label} access.');
+      _put('staff_ids', [...staff, {'id': userId}]);
+      await _save();
+      return '$name now has ${r.label} access.';
+    }
+    final pubs = _list('publishers').where((p) => p['kind'] == r.publisherKind && (publisherId == null || p['id'] == publisherId)).toList();
+    if (pubs.isEmpty) throw CommunityException('There is no active office for this role yet.');
+    if (pubs.length > 1) throw CommunityException('Pick which office this role is for.');
+    final pub = pubs.single;
+    if (!_me.isSuperAdmin) {
+      if (!_can(pub['id'], 'manage_members')) throw CommunityException('You can only give roles in offices you lead.');
+      if (r.isLead) throw CommunityException('Only the super admin gives lead roles.');
+    }
+    final t = (title ?? '').trim().isEmpty ? r.defaultTitle! : title!.trim();
+    if (t.length < 3 || t.length > 80) throw CommunityException('The position must be 3 to 80 characters.');
+    final m = (months ?? r.defaultMonths).clamp(1, 12);
+    final members = _list('members');
+    final i = members.indexWhere((x) => x['user_id'] == userId && x['publisher_id'] == pub['id'] && Membership.fromMap(x).isActive);
+    if (i >= 0) {
+      final cur = Membership.fromMap(members[i]);
+      if (cur.scopes.contains('manage_members') && !_me.isSuperAdmin) {
+        throw CommunityException('Only the super admin changes the role of an office lead.');
+      }
+      if (cur.positionTitle == t && cur.scopes.toSet().containsAll(r.scopes) && r.scopes.toSet().containsAll(cur.scopes)) {
+        throw CommunityException('$name is already $t in ${pub['name']}.');
+      }
+      members[i] = {...members[i], 'revoked_at': DateTime.now().toIso8601String(), 'end_kind': 'early', 'end_reason': 'Moved to $t'};
+    }
+    members.add(Membership(
+      id: _uuid.v4(),
+      publisherId: pub['id'],
+      publisherName: pub['name'],
+      publisherKind: pub['kind'],
+      userId: userId,
+      userName: name,
+      username: person?.username,
+      positionTitle: t,
+      scopes: r.scopes,
+      startsAt: DateTime.now(),
+      expiresAt: DateTime.now().add(Duration(days: m * 30)),
+    ).toMap());
+    _put('members', members);
+    await _save();
+    return '$name is now $t in ${pub['name']} for $m months.';
+  }
+
+  @override
+  Future<List<TeamMember>> team() async {
+    final lead = {
+      for (final m in _list('members').map(Membership.fromMap))
+        if (m.userId == _me.id && m.isActive && m.can('manage_members')) m.publisherId
+    };
+    final byUser = <String, List<TeamOffice>>{};
+    final names = <String, (String, String?)>{};
+    for (final m in _list('members').map(Membership.fromMap)) {
+      if (!m.isActive || !(_me.isSuperAdmin || lead.contains(m.publisherId))) continue;
+      names[m.userId] = (m.userName ?? 'Student', m.username);
+      (byUser[m.userId] ??= []).add(TeamOffice(
+        membershipId: m.id,
+        publisherId: m.publisherId,
+        publisherName: m.publisherName,
+        publisherKind: m.publisherKind,
+        title: m.positionTitle,
+        scopes: m.scopes,
+        expiresAt: m.expiresAt,
+      ));
+    }
+    final staff = _me.isSuperAdmin ? _list('staff_ids').map((e) => e['id'] as String).toSet() : <String>{};
+    for (final id in staff) {
+      final p = _demoPeople.where((x) => x.id == id).firstOrNull;
+      names[id] ??= (p?.fullName ?? 'Student', p?.username);
+    }
+    final out = [
+      for (final id in names.keys)
+        TeamMember(
+          userId: id,
+          fullName: names[id]!.$1,
+          username: names[id]!.$2,
+          accountRole: _me.isSuperAdmin ? (staff.contains(id) ? 'staff' : 'student') : null,
+          offices: byUser[id] ?? const [],
+        ),
+    ]..sort((a, b) => a.fullName.compareTo(b.fullName));
+    return _tick(out);
+  }
+
+  @override
+  Future<void> removeStaffAccess(String userId) async {
+    if (!_me.isSuperAdmin) throw CommunityException('Only the super admin can change staff access.');
+    _put('staff_ids', _list('staff_ids').where((e) => e['id'] != userId).toList());
+    await _save();
+  }
+
   @override
   Future<void> appointMember({
     required String publisherId,

@@ -141,7 +141,7 @@ class LocalRepository implements CampusRepository {
   }
 
   @override
-  Future<void> signOut() async => _setUser(null);
+  Future<void> signOut({bool everywhere = false}) async => _setUser(null);
 
   @override
   Future<void> signInWithGoogle() async =>

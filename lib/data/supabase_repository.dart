@@ -169,10 +169,10 @@ class SupabaseRepository implements CampusRepository {
   }
 
   @override
-  Future<void> signOut() async {
+  Future<void> signOut({bool everywhere = false}) async {
     _cache?.clear(); // a shared phone must not show your saved data to the next person
     await PushService.instance.unregister(); // and must not ring with your alerts
-    await _client.auth.signOut();
+    await _client.auth.signOut(scope: everywhere ? SignOutScope.global : SignOutScope.local);
   }
 
   @override

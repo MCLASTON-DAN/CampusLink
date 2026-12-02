@@ -15,6 +15,7 @@ import 'features/announcements/announcements_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/account/calendar_sync_screen.dart';
 import 'features/account/email_rules_admin.dart';
+import 'features/account/password_reset_gate.dart';
 import 'features/account/password_screens.dart';
 import 'features/account/tutor_offer.dart';
 import 'features/account/close_account.dart';
@@ -34,6 +35,7 @@ import 'features/community/events_screens.dart';
 import 'features/community/map_screen.dart';
 import 'features/community/more_screens.dart';
 import 'features/community/news_screen.dart';
+import 'features/community/team_screen.dart';
 import 'features/community/office_edit.dart';
 import 'features/hubs/hubs.dart';
 import 'features/install/install_screen.dart';
@@ -70,6 +72,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (loc.startsWith('/invite/')) return null;
       // The "This wasn't me" page from a sign-in email works signed in or out.
       if (loc.startsWith('/secure-account/')) return null;
+      // Signed in with a reset code or link but no new password yet: only
+      // "Choose a new password" is shown until it is saved or cancelled.
+      if (signedIn && PasswordResetGate.instance.pendingFor(me.id)) return loc == '/set-password' ? null : '/set-password';
       // Password reset pages work signed in or out: the reset itself signs you
       // in for a moment, and the profile may not have loaded yet.
       if (const {'/forgot-password', '/set-password'}.contains(state.matchedLocation)) return null;
@@ -84,9 +89,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (signedIn && onLogin) return '/home';
       return null;
     },
-    refreshListenable: _AuthNotifier(ref),
+    refreshListenable: Listenable.merge([_AuthNotifier(ref), PasswordResetGate.instance]),
     routes: [
-      GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
+      GoRoute(path: '/login', builder: (_, s) => LoginScreen(notice: s.uri.queryParameters['notice'])),
       GoRoute(
           path: '/forgot-password',
           builder: (_, s) => ForgotPasswordScreen(initialEmail: s.extra is String ? s.extra as String : '')),
@@ -185,17 +190,27 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/reports', builder: (_, __) => const ReportsScreen()),
           GoRoute(path: '/campuses', builder: (_, __) => const CampusesScreen()),
           GoRoute(path: '/members', builder: (_, __) => const MembersScreen()),
+          GoRoute(path: '/team', builder: (_, __) => const TeamScreen()),
           GoRoute(path: '/profile', builder: (_, __) => const ProfileScreen()),
         ],
       ),
     ],
   );
-  // The reset email (link or 6-digit code) signs the person in "for recovery":
-  // send them straight to "Choose a new password".
+  // The reset email (link or 6-digit code) signs the person in "for recovery".
+  // The gate then keeps them on "Choose a new password" until it is saved.
+  // Events are replayed to late listeners, so only the recovery that made the
+  // current session counts; an old one from earlier in this run is ignored.
   if (AppConfig.hasSupabase) {
     try {
-      final sub = Supabase.instance.client.auth.onAuthStateChange.listen((s) {
-        if (s.event == AuthChangeEvent.passwordRecovery) router.go('/set-password');
+      final auth = Supabase.instance.client.auth;
+      final sub = auth.onAuthStateChange.listen((s) {
+        if (s.event == AuthChangeEvent.passwordRecovery &&
+            s.session != null &&
+            s.session!.accessToken == auth.currentSession?.accessToken) {
+          PasswordResetGate.instance.start(s.session!.user.id);
+        } else if (s.event == AuthChangeEvent.signedOut) {
+          PasswordResetGate.instance.clear();
+        }
       });
       ref.onDispose(sub.cancel);
     } catch (_) {/* demo fallback: Supabase not started */}

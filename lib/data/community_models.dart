@@ -1188,3 +1188,201 @@ class TutorRequest {
         'reviewed': reviewed,
       };
 }
+
+/// A ready-made role ("Guild minister", "Newsroom reporter", "Staff & admin").
+/// The database applies the bundle, so a role can never grant more than its
+/// card says (supabase/migrations/0034_role_presets.sql).
+class RolePreset {
+  const RolePreset({
+    required this.key,
+    required this.label,
+    required this.description,
+    required this.grants,
+    this.publisherKind,
+    this.accountRole,
+    this.scopes = const [],
+    this.defaultTitle,
+    this.defaultMonths = 12,
+    this.icon = 'badge',
+    this.sort = 100,
+  });
+
+  final String key, label, description;
+
+  /// 'office' = a term in an office; 'account' = staff access for the whole app.
+  final String grants;
+  final String? publisherKind, accountRole, defaultTitle;
+  final List<String> scopes;
+  final int defaultMonths, sort;
+  final String icon;
+
+  bool get isAccount => grants == 'account';
+
+  /// Lead roles can appoint others or reach the whole app: super admin only.
+  bool get isLead => isAccount || scopes.contains('manage_members');
+
+  String? get badge => badgeForKind(publisherKind);
+
+  factory RolePreset.fromMap(Map<String, dynamic> m) => RolePreset(
+        key: m['key'],
+        label: m['label'] ?? '',
+        description: m['description'] ?? '',
+        grants: m['grants'] ?? 'office',
+        publisherKind: m['publisher_kind'],
+        accountRole: m['account_role'],
+        scopes: _strs(m['scopes']),
+        defaultTitle: m['default_title'],
+        defaultMonths: (m['default_months'] as num?)?.toInt() ?? 12,
+        icon: m['icon'] ?? 'badge',
+        sort: (m['sort'] as num?)?.toInt() ?? 100,
+      );
+
+  Map<String, dynamic> toMap() => {
+        'key': key,
+        'label': label,
+        'description': description,
+        'grants': grants,
+        'publisher_kind': publisherKind,
+        'account_role': accountRole,
+        'scopes': scopes,
+        'default_title': defaultTitle,
+        'default_months': defaultMonths,
+        'icon': icon,
+        'sort': sort,
+      };
+}
+
+/// The same roles the database seeds, for demo mode.
+const kDefaultRolePresets = <RolePreset>[
+  RolePreset(
+      key: 'guild_lead',
+      label: 'Guild leader',
+      description: 'Runs the Guild Office: posts news, notices, events, meeting links and surveys, and appoints guild members.',
+      grants: 'office',
+      publisherKind: 'guild',
+      scopes: ['news', 'notices', 'events', 'meeting_links', 'surveys', 'lost_found', 'manage_members'],
+      defaultTitle: 'Guild President',
+      icon: 'guild',
+      sort: 10),
+  RolePreset(
+      key: 'guild_minister',
+      label: 'Guild minister',
+      description: 'Posts guild news, notices, events, meeting links and surveys. Cannot appoint anyone.',
+      grants: 'office',
+      publisherKind: 'guild',
+      scopes: ['news', 'notices', 'events', 'meeting_links', 'surveys'],
+      defaultTitle: 'Guild Minister',
+      icon: 'guild',
+      sort: 20),
+  RolePreset(
+      key: 'newsroom_editor',
+      label: 'Newsroom editor',
+      description: 'Leads the Campus Newsroom: posts news and events, and appoints reporters.',
+      grants: 'office',
+      publisherKind: 'press',
+      scopes: ['news', 'events', 'manage_members'],
+      defaultTitle: 'Editor-in-Chief',
+      icon: 'press',
+      sort: 30),
+  RolePreset(
+      key: 'newsroom_reporter',
+      label: 'Newsroom reporter',
+      description: 'Writes news stories and event posts for the Campus Newsroom. Cannot appoint anyone.',
+      grants: 'office',
+      publisherKind: 'press',
+      scopes: ['news', 'events'],
+      defaultTitle: 'Reporter',
+      icon: 'press',
+      sort: 40),
+  RolePreset(
+      key: 'admin_officer',
+      label: 'Administration officer',
+      description: 'Posts official university news, notices, events, meeting links and surveys. Cannot appoint anyone.',
+      grants: 'office',
+      publisherKind: 'administration',
+      scopes: ['news', 'notices', 'events', 'meeting_links', 'surveys'],
+      defaultTitle: 'Administration Officer',
+      icon: 'administration',
+      sort: 50),
+  RolePreset(
+      key: 'admin_lead',
+      label: 'Administration lead',
+      description: 'Runs the university Administration page: everything an officer does, plus appointing officers.',
+      grants: 'office',
+      publisherKind: 'administration',
+      scopes: ['news', 'notices', 'events', 'meeting_links', 'surveys', 'manage_members'],
+      defaultTitle: 'Head of Administration',
+      icon: 'administration',
+      sort: 60),
+  RolePreset(
+      key: 'staff',
+      label: 'Staff & admin',
+      description:
+          'University staff and lecturers. Can post announcements, close reports, edit offices and campuses, and see the dashboard.',
+      grants: 'account',
+      accountRole: 'staff',
+      icon: 'staff',
+      sort: 90),
+];
+
+/// One office role someone holds right now (part of [TeamMember]).
+class TeamOffice {
+  const TeamOffice({
+    required this.membershipId,
+    required this.publisherId,
+    required this.publisherName,
+    this.publisherKind,
+    required this.title,
+    required this.scopes,
+    required this.expiresAt,
+  });
+  final String membershipId, publisherId, publisherName, title;
+  final String? publisherKind;
+  final List<String> scopes;
+  final DateTime expiresAt;
+
+  bool get isLead => scopes.contains('manage_members');
+  String? get badge => badgeForKind(publisherKind);
+
+  factory TeamOffice.fromMap(Map<String, dynamic> m) => TeamOffice(
+        membershipId: m['membership_id'],
+        publisherId: m['publisher_id'],
+        publisherName: m['publisher_name'] ?? '',
+        publisherKind: m['publisher_kind'],
+        title: m['title'] ?? '',
+        scopes: _strs(m['scopes']),
+        expiresAt: _dt(m['expires_at']),
+      );
+  Map<String, dynamic> toMap() => {
+        'membership_id': membershipId,
+        'publisher_id': publisherId,
+        'publisher_name': publisherName,
+        'publisher_kind': publisherKind,
+        'title': title,
+        'scopes': scopes,
+        'expires_at': expiresAt.toIso8601String(),
+      };
+}
+
+/// Someone who holds a role: staff access, office roles, or both.
+class TeamMember {
+  const TeamMember({required this.userId, required this.fullName, this.username, this.avatar, this.accountRole, this.offices = const []});
+  final String userId, fullName;
+  final String? username, avatar;
+
+  /// student | staff | admin | super_admin. Null when the viewer may not see it.
+  final String? accountRole;
+  final List<TeamOffice> offices;
+
+  bool get hasStaffAccess => accountRole == 'staff' || accountRole == 'admin';
+  bool get isSuperAdmin => accountRole == 'super_admin';
+
+  factory TeamMember.fromMap(Map<String, dynamic> m) => TeamMember(
+        userId: m['user_id'],
+        fullName: m['full_name'] ?? '',
+        username: m['username'],
+        avatar: m['avatar_path'],
+        accountRole: m['account_role'],
+        offices: [for (final o in (m['offices'] as List? ?? const [])) TeamOffice.fromMap(Map<String, dynamic>.from(o as Map))],
+      );
+}
