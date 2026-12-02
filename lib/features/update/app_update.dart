@@ -85,6 +85,24 @@ class UpdateState {
 
 final updateState = ValueNotifier(const UpdateState(UpdateLevel.none));
 
+/// Reads the newest version.json, never from a cache, with the files that
+/// suit this phone. Null when offline or the file can't be read.
+Future<AppRelease?> fetchLatestRelease() async {
+  try {
+    final r = await http
+        .get(Uri.parse('$_versionUrl?t=${DateTime.now().millisecondsSinceEpoch}'))
+        .timeout(const Duration(seconds: 12));
+    if (r.statusCode != 200) return null;
+    var abis = const <String>[];
+    try {
+      abis = (await DeviceInfoPlugin().androidInfo).supportedAbis;
+    } catch (_) {/* unknown: the all-in-one APK always works */}
+    return AppRelease.fromMap(jsonDecode(r.body) as Map<String, dynamic>, abis: abis);
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Android only. Checks for a newer version on start and when the app comes
 /// back to the front (at most every 6 hours):
 /// - newer version: a tidy "Update available" sheet, once per version, again after 3 days;
@@ -132,14 +150,8 @@ class _UpdateCheckerState extends State<UpdateChecker> with WidgetsBindingObserv
   Future<void> _check() async {
     _lastCheck = DateTime.now();
     try {
-      final r = await http.get(Uri.parse('$_versionUrl?t=${DateTime.now().millisecondsSinceEpoch ~/ 600000}'))
-          .timeout(const Duration(seconds: 12));
-      if (r.statusCode != 200) return;
-      var abis = const <String>[];
-      try {
-        abis = (await DeviceInfoPlugin().androidInfo).supportedAbis;
-      } catch (_) {/* unknown: the all-in-one APK always works */}
-      final rel = AppRelease.fromMap(jsonDecode(r.body) as Map<String, dynamic>, abis: abis);
+      final rel = await fetchLatestRelease();
+      if (rel == null) return;
 
       var minBuild = 0;
       DateTime? from;
@@ -355,12 +367,26 @@ class _UpdateButtonState extends State<UpdateButton> {
     super.dispose();
   }
 
-  void _start() {
-    setState(() => (_progress = 0, _message = 'Starting download…', _failed = false));
+  /// The release actually being downloaded. Starts as the one on screen; each
+  /// tap re-reads version.json first, so a version published while this
+  /// screen was open is downloaded with its own matching checksum.
+  late AppRelease _release = widget.release;
+
+  Future<void> _start() async {
+    setState(() => (_progress = 0, _message = 'Checking for the newest version…', _failed = false));
+    final fresh = await fetchLatestRelease();
+    if (!mounted) return;
+    if (fresh != null && fresh.build >= _release.build) {
+      _release = fresh;
+      final s = updateState.value;
+      if (s.release == null || fresh.build > s.release!.build) {
+        updateState.value = UpdateState(s.level, release: fresh, requiredFrom: s.requiredFrom);
+      }
+    }
+    setState(() => _message = 'Starting download…');
     try {
       _sub = OtaUpdate()
-          .execute(widget.release.url,
-              destinationFilename: 'campuslink-${widget.release.build}.apk', sha256checksum: widget.release.sha256)
+          .execute(_release.url, destinationFilename: 'campuslink-${_release.build}.apk', sha256checksum: _release.sha256)
           .listen(_onEvent, onError: (_) => _fail('The download stopped. Check your internet and try again.'));
     } catch (_) {
       _fail('Could not start the download.');
@@ -418,7 +444,7 @@ class _UpdateButtonState extends State<UpdateButton> {
       ),
       if (_failed)
         TextButton(
-          onPressed: () => launchUrl(Uri.parse(widget.release.url), mode: LaunchMode.externalApplication),
+          onPressed: () => launchUrl(Uri.parse(_release.url), mode: LaunchMode.externalApplication),
           child: const Text('Download with the browser instead'),
         ),
     ]);
