@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -12,7 +14,7 @@ import 'package:file_picker/file_picker.dart';
 
 final myExamsProvider = FutureProvider.autoDispose((ref) => ref.watch(repositoryProvider).myExams());
 final _papersProvider = FutureProvider.autoDispose((ref) => ref.watch(repositoryProvider).examPapers());
-final _canManageProvider = FutureProvider.autoDispose((ref) => ref.watch(repositoryProvider).canManageExams());
+
 
 String _when(DateTime d) {
   final today = DateTime.now();
@@ -25,7 +27,7 @@ class ExamsScreen extends ConsumerWidget {
   const ExamsScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final canManage = ref.watch(_canManageProvider).valueOrNull ?? false;
+    final canManage = ref.watch(canManageExamsProvider).valueOrNull ?? false;
     return Scaffold(
       appBar: AppBar(title: const Text('My exams'), actions: [
         IconButton(tooltip: 'Refresh', onPressed: () => ref.invalidate(myExamsProvider), icon: const Icon(Icons.refresh_rounded)),
@@ -285,13 +287,21 @@ TimeOfDay _tod(String hhmm) {
 
 /// Import exams from the official Excel/CSV, like the class timetable:
 /// pick your group(s), see what will be added, save. Already-known exams are skipped.
-Future<void> importExams(BuildContext context, WidgetRef ref, {required bool official}) async {
-  final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['xlsx', 'xlsm', 'xls', 'csv', 'tsv'], withData: true);
-  final f = res?.files.firstOrNull;
-  if (f?.bytes == null || !context.mounted) return;
+///
+/// [bytes] + [fileName]: a file already in hand (e.g. attached to a notice);
+/// otherwise the phone's file chooser opens.
+Future<void> importExams(BuildContext context, WidgetRef ref, {required bool official, Uint8List? bytes, String? fileName}) async {
+  if (bytes == null) {
+    final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['xlsx', 'xlsm', 'xls', 'csv', 'tsv'], withData: true);
+    final f = res?.files.firstOrNull;
+    if (f?.bytes == null) return;
+    bytes = f!.bytes;
+    fileName = f.name;
+  }
+  if (!context.mounted) return;
   List<ExamGroup> groups;
   try {
-    groups = ExamImporter.readGroups(f!.bytes!, fileName: f.name);
+    groups = ExamImporter.readGroups(bytes!, fileName: fileName ?? 'exams.xlsx');
   } catch (e) {
     showSnack(context, '$e'.replaceFirst('Unsupported operation: ', ''));
     return;

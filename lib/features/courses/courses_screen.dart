@@ -10,6 +10,7 @@ import '../../widgets/confirm_send.dart';
 import '../../widgets/badge.dart';
 import '../../widgets/person_picker.dart';
 import '../../widgets/section.dart';
+import '../attachments/attachments.dart';
 import 'my_units_screen.dart';
 import 'teaching_screens.dart';
 
@@ -105,7 +106,17 @@ class CoursesScreen extends ConsumerWidget {
                       child: Text('No notices for your units yet.', textAlign: TextAlign.center),
                     ),
                   ]
-                : [for (final n in list) _NoticeCard(n)],
+                : () {
+                    final q = AttachmentQuery('course_notice', [for (final n in list) n.id]);
+                    final files = ref.watch(attachmentsProvider(q)).valueOrNull ?? const {};
+                    return [
+                      for (final n in list)
+                        _NoticeCard(n,
+                            files: files[n.id] ?? const [],
+                            canEditFiles: user != null && (user.isSuperAdmin || user.id == n.lecturerId),
+                            onFilesChanged: () => ref.invalidate(attachmentsProvider(q))),
+                    ];
+                  }(),
           ),
           const SizedBox(height: 80),
         ]),
@@ -115,8 +126,11 @@ class CoursesScreen extends ConsumerWidget {
 }
 
 class _NoticeCard extends StatelessWidget {
-  const _NoticeCard(this.n);
+  const _NoticeCard(this.n, {this.files = const [], this.canEditFiles = false, this.onFilesChanged});
   final CourseNotice n;
+  final List<Attachment> files;
+  final bool canEditFiles;
+  final VoidCallback? onFilesChanged;
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
@@ -143,6 +157,7 @@ class _NoticeCard extends StatelessWidget {
           Text(n.title, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           SelectableText(n.body),
+          AttachmentList(files: files, canRemove: canEditFiles, onChanged: onFilesChanged),
           if (n.linkUrl != null) ...[
             const SizedBox(height: 8),
             OutlinedButton.icon(
@@ -173,6 +188,7 @@ class _ComposeState extends ConsumerState<ComposeCourseNoticeScreen> {
   final _title = TextEditingController();
   final _body = TextEditingController();
   final _link = TextEditingController();
+  var _files = <PickedFile>[];
   final _extra = TextEditingController();
   final _picked = <String>{};
   String _priority = 'normal';
@@ -198,14 +214,16 @@ class _ComposeState extends ConsumerState<ComposeCourseNoticeScreen> {
     if (!mounted) return;
     setState(() => _sending = true);
     try {
-      await ref.read(communityProvider).sendCourseNotice(
+      final id = await ref.read(communityProvider).sendCourseNotice(
             courseCodes: codes,
             title: _title.text,
             body: _body.text,
             linkUrl: _link.text,
             priority: _priority,
           );
+      if (mounted) await uploadAfterPosting(context, 'course_notice', id, _files);
       ref.invalidate(courseNoticesProvider);
+      ref.invalidate(attachmentsProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Sent to students taking ${codes.join(', ')}')));
         context.pop();
@@ -282,6 +300,8 @@ class _ComposeState extends ConsumerState<ComposeCourseNoticeScreen> {
               return s.isEmpty || s.startsWith('https://') ? null : 'Links must start with https://';
             },
           ),
+          const SizedBox(height: 8),
+          AttachmentPicker(files: _files, onChanged: (v) => setState(() => _files = v)),
           const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: _sending ? null : _send,

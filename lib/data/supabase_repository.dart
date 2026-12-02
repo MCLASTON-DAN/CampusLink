@@ -263,9 +263,8 @@ class SupabaseRepository implements CampusRepository {
   @override
   Future<void> postAnnouncement(Announcement a) => writeOnce.run(
       'announcement|${a.title}|${a.body}',
-      () => _client.from('announcements').insert(a.toMap()
-        ..remove('id')
-        ..['author_id'] = _uid));
+      // The id is chosen on the phone so files can be attached right after.
+      () => _client.from('announcements').insert(a.toMap()..['author_id'] = _uid));
 
   // ---- offices ----
   @override

@@ -1087,7 +1087,7 @@ class SupabaseCommunity implements CommunityApi {
       });
 
   @override
-  Future<void> sendCourseNotice({
+  Future<String> sendCourseNotice({
     required List<String> courseCodes,
     required String title,
     required String body,
@@ -1098,13 +1098,18 @@ class SupabaseCommunity implements CommunityApi {
           'courseNotice|${courseCodes.join(',')}|$title|$body',
           () => _guard(() async {
                 try {
-                  await _client.from('course_notices').insert({
-                    'course_codes': courseCodes,
-                    'title': title.trim(),
-                    'body': body.trim(),
-                    'link_url': (linkUrl ?? '').trim().isEmpty ? null : linkUrl!.trim(),
-                    'priority': priority,
-                  });
+                  final row = await _client
+                      .from('course_notices')
+                      .insert({
+                        'course_codes': courseCodes,
+                        'title': title.trim(),
+                        'body': body.trim(),
+                        'link_url': (linkUrl ?? '').trim().isEmpty ? null : linkUrl!.trim(),
+                        'priority': priority,
+                      })
+                      .select('id')
+                      .single();
+                  return row['id'] as String;
                 } on PostgrestException catch (e) {
                   if (e.code == '42501') {
                     throw CommunityException('You can only send notices to units you are assigned to teach.');

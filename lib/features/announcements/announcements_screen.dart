@@ -7,6 +7,7 @@ import '../../data/models.dart';
 import '../../data/providers.dart';
 import '../../widgets/common.dart';
 import '../../widgets/confirm_send.dart';
+import '../attachments/attachments.dart';
 import '../community/social.dart';
 
 /// "Seen by" numbers for a set of announcements (only authors and staff get rows back).
@@ -42,7 +43,10 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
   /// Tells the server which notices this person has now seen (after the frame, once each).
   void _markSeen(List<Announcement> shown) {
     if (!SocialApi.instance.live) return;
-    final fresh = [for (final a in shown) if (!_recorded.contains(a.id)) a.id];
+    final fresh = [
+      for (final a in shown)
+        if (!_recorded.contains(a.id)) a.id
+    ];
     if (fresh.isEmpty) return;
     _recorded.addAll(fresh);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -99,18 +103,28 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                   return const EmptyState(icon: Icons.campaign_rounded, title: 'Nothing here yet');
                 }
                 _markSeen(shown);
-                final seenKey = user?.canAnnounce == true && SocialApi.instance.live ? (shown.map((a) => a.id).toList()..sort()).join(',') : '';
+                final seenKey =
+                    user?.canAnnounce == true && SocialApi.instance.live ? (shown.map((a) => a.id).toList()..sort()).join(',') : '';
                 final seen = ref.watch(_seenProvider(seenKey)).valueOrNull ?? const {};
+                final query = AttachmentQuery('announcement', [for (final a in shown) a.id]);
+                final files = ref.watch(attachmentsProvider(query)).valueOrNull ?? const {};
                 return RefreshIndicator(
                   onRefresh: () async {
                     ref.invalidate(announcementsProvider);
                     ref.invalidate(_seenProvider);
+                    ref.invalidate(attachmentsProvider);
                   },
                   child: ListView.separated(
                     padding: const EdgeInsets.all(16),
                     itemCount: shown.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (_, i) => _AnnouncementCard(shown[i], seen: seen[shown[i].id]),
+                    itemBuilder: (_, i) => _AnnouncementCard(
+                      shown[i],
+                      seen: seen[shown[i].id],
+                      files: files[shown[i].id] ?? const [],
+                      canEditFiles: user != null && !shown[i].isRetracted && (user.isSuperAdmin || user.id == shown[i].authorId),
+                      onFilesChanged: () => ref.invalidate(attachmentsProvider(query)),
+                    ),
                   ),
                 );
               },
@@ -127,6 +141,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
     var category = 'general';
     var audience = 'all';
     var pinned = false;
+    var files = <PickedFile>[];
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -134,43 +149,54 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
           title: const Text('New announcement'),
           content: SizedBox(
             width: 440,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(controller: title, decoration: const InputDecoration(labelText: 'Title')),
-                const SizedBox(height: 10),
-                TextField(controller: body, maxLines: 4, decoration: const InputDecoration(labelText: 'Message')),
-                const SizedBox(height: 10),
-                Row(children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: category,
-                      decoration: const InputDecoration(labelText: 'Category'),
-                      items: [for (final c in ['general', 'academic', 'finance', 'events', 'welfare']) DropdownMenuItem(value: c, child: Text(c))],
-                      onChanged: (v) => setS(() => category = v ?? 'general'),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(controller: title, decoration: const InputDecoration(labelText: 'Title')),
+                  const SizedBox(height: 10),
+                  TextField(
+                      controller: body,
+                      minLines: 4,
+                      maxLines: 12,
+                      decoration: const InputDecoration(labelText: 'Message', alignLabelWithHint: true)),
+                  const SizedBox(height: 8),
+                  AttachmentPicker(files: files, onChanged: (v) => setS(() => files = v)),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: category,
+                        decoration: const InputDecoration(labelText: 'Category'),
+                        items: [
+                          for (final c in ['general', 'academic', 'finance', 'events', 'welfare'])
+                            DropdownMenuItem(value: c, child: Text(c))
+                        ],
+                        onChanged: (v) => setS(() => category = v ?? 'general'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: audience,
-                      decoration: const InputDecoration(labelText: 'Audience'),
-                      items: const [
-                        DropdownMenuItem(value: 'all', child: Text('Everyone')),
-                        DropdownMenuItem(value: 'year:1', child: Text('Year 1')),
-                        DropdownMenuItem(value: 'faculty:FST', child: Text('FST')),
-                      ],
-                      onChanged: (v) => setS(() => audience = v ?? 'all'),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: audience,
+                        decoration: const InputDecoration(labelText: 'Audience'),
+                        items: const [
+                          DropdownMenuItem(value: 'all', child: Text('Everyone')),
+                          DropdownMenuItem(value: 'year:1', child: Text('Year 1')),
+                          DropdownMenuItem(value: 'faculty:FST', child: Text('FST')),
+                        ],
+                        onChanged: (v) => setS(() => audience = v ?? 'all'),
+                      ),
                     ),
+                  ]),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Pin to top'),
+                    value: pinned,
+                    onChanged: (v) => setS(() => pinned = v),
                   ),
-                ]),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Pin to top'),
-                  value: pinned,
-                  onChanged: (v) => setS(() => pinned = v),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           actions: [
@@ -183,14 +209,18 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
     if (ok != true || title.text.trim().isEmpty || !mounted) return;
     if (!await confirmBeforeSending(context,
         title: title.text.trim(),
-        preview: body.text.trim(),
+        preview: [
+          body.text.trim(),
+          if (files.isNotEmpty) '📎 ${files.length} file${files.length == 1 ? '' : 's'}: ${files.map((f) => f.name).join(', ')}',
+        ].join('\n\n'),
         reach: 'Everyone on CampusLink. It is an official announcement.',
         sendLabel: 'Post')) {
       return;
     }
     if (!mounted) return;
+    final id = const Uuid().v4();
     await ref.read(repositoryProvider).postAnnouncement(Announcement(
-          id: const Uuid().v4(),
+          id: id,
           title: title.text.trim(),
           body: body.text.trim(),
           category: category,
@@ -198,16 +228,23 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
           isPinned: pinned,
           createdAt: DateTime.now(),
         ));
+    if (!mounted) return;
+    if (files.isNotEmpty) showSnack(this.context, 'Posted. Uploading ${files.length} file${files.length == 1 ? '' : 's'}…');
+    await uploadAfterPosting(this.context, 'announcement', id, files);
     ref.invalidate(announcementsProvider);
+    ref.invalidate(attachmentsProvider);
     if (!mounted) return;
     showSnack(this.context, 'Announcement posted');
   }
 }
 
 class _AnnouncementCard extends StatelessWidget {
-  const _AnnouncementCard(this.a, {this.seen});
+  const _AnnouncementCard(this.a, {this.seen, this.files = const [], this.canEditFiles = false, this.onFilesChanged});
   final Announcement a;
   final (int, DateTime?)? seen;
+  final List<Attachment> files;
+  final bool canEditFiles;
+  final VoidCallback? onFilesChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -234,13 +271,28 @@ class _AnnouncementCard extends StatelessWidget {
             if (a.isRetracted) RetractedBanner(word: 'Retracted', reason: a.retractReason),
             const SizedBox(height: 10),
             Text(a.title,
-                style: TextStyle(
-                    fontWeight: FontWeight.w700, fontSize: 16, decoration: a.isRetracted ? TextDecoration.lineThrough : null)),
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, decoration: a.isRetracted ? TextDecoration.lineThrough : null)),
             const SizedBox(height: 6),
             Opacity(
               opacity: a.isRetracted ? 0.55 : 1,
               child: Text(a.body, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, height: 1.4)),
             ),
+            AttachmentList(files: files, canRemove: canEditFiles, onChanged: onFilesChanged),
+            if (canEditFiles && files.length < AttachmentsApi.maxFiles && AttachmentsApi.instance.available)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.attach_file_rounded, size: 18),
+                  label: Text(files.isEmpty ? 'Add files' : 'Add more files'),
+                  onPressed: () async {
+                    final (more, note) = await AttachmentsApi.instance.pick(already: files.length);
+                    if (note != null && context.mounted) showSnack(context, note);
+                    if (more.isEmpty || !context.mounted) return;
+                    await uploadAfterPosting(context, 'announcement', a.id, more);
+                    onFilesChanged?.call();
+                  },
+                ),
+              ),
             EditedMark(a.editedAt),
             if (seen != null) _SeenRow(a, seen!),
             if (!a.isRetracted) _RetractButton(a),

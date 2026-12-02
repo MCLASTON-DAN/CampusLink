@@ -1,5 +1,5 @@
+Notices can carry files: PDF, Word, Excel, PowerPoint or photos
+Exam timetables attached to a notice load into Exams in one tap
 Team & roles: give guild, newsroom, lecturer or staff roles in one tap
 My units: choose which units send you messages, including retakes
-Lecturers can request units; heads of department approve
-Password reset finishes properly and signs out other devices
-Updates download reliably, even while a newer one is being published
+Updates now download reliably

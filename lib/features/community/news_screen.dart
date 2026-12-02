@@ -11,6 +11,7 @@ import '../../data/providers.dart';
 import '../../widgets/badge.dart';
 import '../../widgets/section.dart';
 import '../../widgets/common.dart';
+import '../attachments/attachments.dart';
 import '../../widgets/confirm_send.dart';
 import '../../widgets/media.dart';
 import '../../core/image_tools.dart';
@@ -321,6 +322,7 @@ class _PostDetailState extends ConsumerState<PostDetailScreen> {
                   const SizedBox(height: 10),
                   // A retracted post stays readable (people should see what was wrong), but faded.
                   Opacity(opacity: p.isRetracted ? 0.55 : 1, child: SelectableText(p.body)),
+                  _PostFiles(post: p, canEdit: me != null && !p.isRetracted && (me.isSuperAdmin || me.id == p.authorId)),
                   const SizedBox(height: 12),
                   Card(
                     child: ListTile(
@@ -454,6 +456,8 @@ class _ComposeState extends ConsumerState<ComposePostScreen> {
   final _source = TextEditingController();
   final _video = TextEditingController();
   final _meeting = TextEditingController();
+  var _files = <PickedFile>[];
+  bool _filesSent = false;
   Membership? _mem;
   String _kind = 'news';
   bool _pledge = false;
@@ -577,6 +581,8 @@ class _ComposeState extends ConsumerState<ComposePostScreen> {
           TextField(controller: _video, decoration: const InputDecoration(labelText: 'YouTube link (optional)')),
         if (_kind == 'meeting_link')
           TextField(controller: _meeting, decoration: const InputDecoration(labelText: 'Meeting link')),
+        const SizedBox(height: 8),
+        if (!_filesSent) AttachmentPicker(files: _files, onChanged: (v) => setState(() => _files = v)),
         const SizedBox(height: 12),
         QuestionsEditor(drafts: _questions, locked: _createdId != null),
         const SizedBox(height: 8),
@@ -647,6 +653,10 @@ class _ComposeState extends ConsumerState<ComposePostScreen> {
         coverPath: _cover,
       ))
           .id;
+      if (!_filesSent && _files.isNotEmpty && mounted) {
+        _filesSent = true; // never upload twice if the questions are retried
+        await uploadAfterPosting(context, 'post', _createdId!, _files);
+      }
       if (qs.isNotEmpty) await api.addPostQuestions(_createdId!, qs);
       if (mounted) context.pop();
     } on CommunityException catch (e) {
@@ -915,5 +925,37 @@ class _PostMenu extends ConsumerWidget {
           const PopupMenuItem(value: 'retract', child: ListTile(leading: Icon(Icons.report_rounded), title: Text('Retract (it was wrong)'))),
       ],
     );
+  }
+}
+
+/// The files attached to an office post; its author can add or remove them.
+class _PostFiles extends ConsumerWidget {
+  const _PostFiles({required this.post, required this.canEdit});
+  final Post post;
+  final bool canEdit;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final q = AttachmentQuery('post', [post.id]);
+    final files = ref.watch(attachmentsProvider(q)).valueOrNull?[post.id] ?? const <Attachment>[];
+    void reload() => ref.invalidate(attachmentsProvider(q));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      AttachmentList(files: files, canRemove: canEdit, onChanged: reload),
+      if (canEdit && files.length < AttachmentsApi.maxFiles && AttachmentsApi.instance.available)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.attach_file_rounded, size: 18),
+            label: Text(files.isEmpty ? 'Add files' : 'Add more files'),
+            onPressed: () async {
+              final (more, note) = await AttachmentsApi.instance.pick(already: files.length);
+              if (note != null && context.mounted) showSnack(context, note);
+              if (more.isEmpty || !context.mounted) return;
+              await uploadAfterPosting(context, 'post', post.id, more);
+              reload();
+            },
+          ),
+        ),
+    ]);
   }
 }

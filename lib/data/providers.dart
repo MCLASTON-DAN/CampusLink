@@ -232,3 +232,6 @@ void retryOffline(WidgetRef ref) {
 }
 final unreadNotificationsProvider = Provider.autoDispose<int>(
     (ref) => ref.watch(notificationsProvider).valueOrNull?.where((n) => !n.read).length ?? 0);
+
+/// May I add exams for everyone? (Super admin or the Examinations office.)
+final canManageExamsProvider = FutureProvider.autoDispose((ref) => ref.watch(repositoryProvider).canManageExams());

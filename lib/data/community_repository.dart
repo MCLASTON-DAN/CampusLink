@@ -292,7 +292,8 @@ abstract class CommunityApi {
   Future<List<String>> myTeachingUnits();
   /// Notices for units in my timetable (or that I sent).
   Future<List<CourseNotice>> courseNotices();
-  Future<void> sendCourseNotice({
+  /// Returns the new notice's id (to attach files to it).
+  Future<String> sendCourseNotice({
     required List<String> courseCodes,
     required String title,
     required String body,

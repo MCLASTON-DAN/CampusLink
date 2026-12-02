@@ -1580,7 +1580,7 @@ class LocalCommunity implements CommunityApi {
       _tick(_list('courseNotices').map(CourseNotice.fromMap).toList().reversed.toList());
 
   @override
-  Future<void> sendCourseNotice({
+  Future<String> sendCourseNotice({
     required List<String> courseCodes,
     required String title,
     required String body,
@@ -1613,6 +1613,7 @@ class LocalCommunity implements CommunityApi {
         link: '/courses',
         priority: priority,
         createdAt: DateTime.now()));
+    return n.id;
   }
 
   @override
