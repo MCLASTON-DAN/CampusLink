@@ -6,7 +6,6 @@ import '../../core/notify/device_notify.dart';
 import '../../data/models.dart';
 import '../../data/providers.dart';
 import '../../data/exams.dart';
-import 'exams_screen.dart';
 
 /// Minutes before each class to remind (0 = off). Saved on this device.
 final classReminderMinutesProvider =
