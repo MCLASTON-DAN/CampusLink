@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../core/theme.dart';
 import '../core/config.dart';
+import '../data/community_repository.dart' show CommunityException;
 
 /// A card painted with a brand gradient. Used for hero tiles and feature entry points.
 class GradientCard extends StatelessWidget {
@@ -173,6 +175,96 @@ class EmptyState extends StatelessWidget {
   }
 }
 
+/// What went wrong, in words a student can act on. Never the raw error.
+String friendlyError(Object e) {
+  final t = '$e'.toLowerCase();
+  for (final w in const ['socket', 'failed host', 'clientexception', 'timeout', 'network', 'connection', 'xmlhttprequest', 'failed to fetch']) {
+    if (t.contains(w)) return 'No internet connection. Check your data or Wi-Fi and try again.';
+  }
+  if (e is CommunityException) return e.message;
+  if (e is PostgrestException) {
+    if (e.code == '42501' && !e.message.contains(' not ')) return 'You do not have permission to do that.';
+    if (e.code == 'P0001' || e.code == '42501') return e.message; // our own rules, already in plain words
+  } else if (e is Exception && '$e'.startsWith('Exception: ')) {
+    return '$e'.substring(11);
+  }
+  return 'Something went wrong on our side. Please try again in a moment.';
+}
+
+/// "Could not load", why, and a button to try again.
+class LoadFailed extends StatelessWidget {
+  const LoadFailed(this.error, {super.key, this.onRetry});
+  final Object error;
+  final VoidCallback? onRetry;
+  @override
+  Widget build(BuildContext context) => EmptyState(
+        icon: Icons.wifi_off_rounded,
+        title: 'Could not load',
+        subtitle: friendlyError(error),
+        action: onRetry == null ? null : FilledButton(onPressed: onRetry, child: const Text('Try again')),
+      );
+}
+
+/// Runs a save and always tells the person how it went. True when it worked.
+Future<bool> trySave(BuildContext context, Future<void> Function() save, {String? done}) async {
+  try {
+    await save();
+    if (done != null && context.mounted) showSnack(context, done);
+    return true;
+  } catch (e) {
+    if (context.mounted) showSnack(context, friendlyError(e));
+    return false;
+  }
+}
+
+/// Last row of a long list: loads the next page by itself when it comes into
+/// view. After a failure it waits for a tap instead of trying forever.
+class LoadMoreRow extends StatefulWidget {
+  const LoadMoreRow({super.key, required this.busy, required this.failed, required this.onLoad});
+  final bool busy, failed;
+  final VoidCallback onLoad;
+  @override
+  State<LoadMoreRow> createState() => _LoadMoreRowState();
+}
+
+class _LoadMoreRowState extends State<LoadMoreRow> {
+  void _auto() {
+    if (widget.busy || widget.failed) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !widget.busy && !widget.failed) widget.onLoad();
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _auto();
+  }
+
+  @override
+  void didUpdateWidget(LoadMoreRow old) {
+    super.didUpdateWidget(old);
+    if (old.busy && !widget.busy) _auto(); // still in view after a page: get the next
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(16),
+        child: Center(
+          child: widget.failed
+              ? OutlinedButton(onPressed: widget.onLoad, child: const Text('Could not load more. Try again'))
+              : const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+        ),
+      );
+}
+
+/// Pull to refresh: the spinner stays until the new data is really here.
+Future<void> pullRefresh(WidgetRef ref, List<Refreshable<Future<Object?>>> lists) async {
+  try {
+    await Future.wait([for (final l in lists) ref.refresh(l)]);
+  } catch (_) {/* the screen itself shows what could not load */}
+}
+
 /// Wraps an AsyncValue into loading / error / data with a retry button.
 class AsyncBody<T> extends StatelessWidget {
   const AsyncBody({super.key, required this.value, required this.builder, this.onRetry});
@@ -186,12 +278,7 @@ class AsyncBody<T> extends StatelessWidget {
       skipLoadingOnRefresh: true,
       data: builder,
       loading: () => const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator())),
-      error: (e, _) => EmptyState(
-        icon: Icons.wifi_off_rounded,
-        title: 'Could not load',
-        subtitle: 'Check your connection and try again.\n$e',
-        action: onRetry == null ? null : FilledButton(onPressed: onRetry, child: const Text('Retry')),
-      ),
+      error: (e, _) => LoadFailed(e, onRetry: onRetry),
     );
   }
 }

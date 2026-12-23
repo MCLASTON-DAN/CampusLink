@@ -1,5 +1,5 @@
-Notices can carry files: PDF, Word, Excel, PowerPoint or photos
-Exam timetables attached to a notice load into Exams in one tap
-Team & roles: give guild, newsroom, lecturer or staff roles in one tap
-My units: choose which units send you messages, including retakes
-Updates now download reliably
+Faster with many students: lists load in pages and pictures are much smaller
+Home shows your day: next classes, next exam and lecturers' messages
+Announcements now send an alert, and only to the people they are for
+First-year buddy matches fairly and opens a private chat
+Search also finds news and old announcements

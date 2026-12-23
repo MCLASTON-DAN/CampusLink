@@ -1,9 +1,10 @@
 import 'dart:async';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute, Uint8List;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/image_tools.dart' show makeThumb;
 import 'community_models.dart';
 import 'community_repository.dart';
 import 'models.dart';
@@ -108,9 +109,10 @@ class SupabaseCommunity implements CommunityApi {
   }
 
   Future<List<Post>> _postsFrom(List<Map<String, dynamic>> rows) async {
-    final people = await _people(rows.map((r) => r['author_id'] as String));
-    final stats = await _stats(rows.map((r) => r['id'] as String));
-    final liked = await _myLikes('post', rows.map((r) => r['id'] as String));
+    // Asked together: one wait for the server (in Ireland), not three in a row.
+    final ids = [for (final r in rows) r['id'] as String];
+    final (people, stats, liked) =
+        await (_people(rows.map((r) => r['author_id'] as String)), _stats(ids), _myLikes('post', ids)).wait;
     return rows.map((r) {
       final (kind, name) = _officeOf(r);
       final id = r['id'] as String;
@@ -127,8 +129,8 @@ class SupabaseCommunity implements CommunityApi {
   }
 
   Future<List<CampusEvent>> _eventsFrom(List<Map<String, dynamic>> rows) async {
-    final stats = await _stats(rows.map((r) => r['id'] as String));
-    final liked = await _myLikes('event', rows.map((r) => r['id'] as String));
+    final ids = [for (final r in rows) r['id'] as String];
+    final (stats, liked) = await (_stats(ids), _myLikes('event', ids)).wait;
     return rows.map((r) {
       final (kind, name) = _officeOf(r);
       final id = r['id'] as String;
@@ -656,8 +658,10 @@ class SupabaseCommunity implements CommunityApi {
   // ------------------------------------------------------------ lost & found
   @override
   Future<List<LostFoundItem>> lostFound() => _guard(() async {
-        final rows = await _client.from('lost_found_items').select().order('created_at', ascending: false).limit(100);
-        final mine = await _client.from('lost_found_claims').select('item_id, status').eq('claimant_id', _uid);
+        final (rows, mine) = await (
+          _client.from('lost_found_items').select().order('created_at', ascending: false).limit(100),
+          _client.from('lost_found_claims').select('item_id, status').eq('claimant_id', _uid),
+        ).wait;
         final status = {for (final c in mine) c['item_id'] as String: c['status'] as String};
         return rows
             .map((r) => LostFoundItem.fromMap({
@@ -719,12 +723,16 @@ class SupabaseCommunity implements CommunityApi {
   // ------------------------------------------------------------- surveys
   @override
   Future<List<Survey>> surveys() => _guard(() async {
-        final pubs = await _pubs();
-        final rows = await _client
-            .from('surveys')
-            .select('*, survey_questions(*)')
-            .inFilter('status', ['open', 'closed']).order('closes_at', ascending: false);
-        final done = await _client.from('survey_participation').select('survey_id').eq('user_id', _uid);
+        final (pubs, rows, done) = await (
+          _pubs(),
+          _client
+              .from('surveys')
+              .select('*, survey_questions(*)')
+              .inFilter('status', ['open', 'closed'])
+              .order('closes_at', ascending: false)
+              .limit(50),
+          _client.from('survey_participation').select('survey_id').eq('user_id', _uid),
+        ).wait;
         final taken = done.map((r) => r['survey_id'] as String).toSet();
         final me = _me();
         return rows.map((r) {
@@ -808,25 +816,22 @@ class SupabaseCommunity implements CommunityApi {
   Future<List<TutorCard>> _cards(List<Map<String, dynamic>> people) async {
     final ids = people.map((p) => p['id'] as String).toList();
     if (ids.isEmpty) return [];
-    final profiles = await _client.from('tutor_profiles').select().inFilter('tutor_id', ids);
-    final modules = await _client.from('tutor_modules').select().inFilter('tutor_id', ids).eq('is_active', true);
-    final scores = await _client.from('tutor_scores').select().inFilter('tutor_id', ids);
-    List stats;
-    try {
-      stats = await _client.rpc('tutor_trust') as List; // has upheld reports (0014)
-    } on PostgrestException {
-      stats = await _client.rpc('tutor_stats') as List; // database not updated yet
+    // All six parts together: one wait instead of six in a row.
+    final (profiles, modules, scores, trust, bands, hintRows) = await (
+      _client.from('tutor_profiles').select().inFilter('tutor_id', ids),
+      _client.from('tutor_modules').select().inFilter('tutor_id', ids).eq('is_active', true),
+      _client.from('tutor_scores').select().inFilter('tutor_id', ids),
+      _client.rpc('tutor_trust'),
+      _client.rpc('tutor_outcome_bands'),
+      // Which tutors have contact details (icons only, never the numbers).
+      _client.rpc('tutor_contact_summary', params: {'p_tutors': ids}),
+    ).wait;
+    final stats = trust as List, outcomes = bands as List, hints = hintRows as List;
+    final modulesOf = <String, List<TutorModule>>{};
+    for (final m in modules) {
+      (modulesOf[m['tutor_id'] as String] ??= []).add(TutorModule.fromMap(m));
     }
-    var outcomes = const <dynamic>[];
-    try {
-      outcomes = await _client.rpc('tutor_outcome_bands') as List; // 0018
-    } on PostgrestException {/* database not updated yet: no results shown */}
     final outById = {for (final o in outcomes) o['tutor_id']: o};
-    // Which tutors have contact details (icons only, never the numbers).
-    var hints = const <dynamic>[];
-    try {
-      hints = await _client.rpc('tutor_contact_summary', params: {'p_tutors': ids}) as List;
-    } on PostgrestException {/* database not updated yet */}
     final hById = {for (final h in hints) h['tutor_id'] as String: h};
     final stById = {for (final s in stats) s['tutor_id'] as String: s};
     final pById = {for (final p in profiles) p['tutor_id'] as String: p};
@@ -853,7 +858,7 @@ class SupabaseCommunity implements CommunityApi {
         hasContact: hById[id]?['has_phone'] == true || hById[id]?['has_email'] == true,
         hasWhatsapp: hById[id]?['has_whatsapp'] == true,
         availability: pr?['availability'] ?? '',
-        modules: modules.where((m) => m['tutor_id'] == id).map(TutorModule.fromMap).toList(),
+        modules: modulesOf[id] ?? const [],
         score: ((sc?['score'] ?? 0) as num).toDouble(),
         reviews: ((sc?['reviews'] ?? 0) as num).toInt(),
         reviewers: ((sc?['reviewers'] ?? 0) as num).toInt(),
@@ -983,14 +988,24 @@ class SupabaseCommunity implements CommunityApi {
         if (bytes.length > 1024 * 1024) throw CommunityException('Pictures must be under 1 MB');
         final ext = extension.toLowerCase().replaceAll('.', '');
         final mime = ext == 'png' ? 'image/png' : (ext == 'webp' ? 'image/webp' : 'image/jpeg');
-        final path = '$_uid/${_uuid.v4()}.${ext == 'jpg' ? 'jpeg' : ext}';
+        final fileExt = ext == 'jpg' ? 'jpeg' : ext;
+        final bucket = _client.storage.from('campus-media');
+        final base = '$_uid/${_uuid.v4()}';
+        // Two copies: a small one for lists and the full one for the article.
+        // The "_t" in the name says that a small copy exists (see thumbUrl).
+        final small = await compute(makeThumb, bytes);
+        final path = small == null ? '$base.$fileExt' : '${base}_t.$fileExt';
         try {
-          await _client.storage.from('campus-media').uploadBinary(path, bytes, fileOptions: FileOptions(contentType: mime, upsert: false, cacheControl: _oneYear));
+          if (small != null) {
+            await bucket.uploadBinary('${base}_ts.$fileExt', small,
+                fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: false, cacheControl: _oneYear));
+          }
+          await bucket.uploadBinary(path, bytes, fileOptions: FileOptions(contentType: mime, upsert: false, cacheControl: _oneYear));
         } on StorageException catch (e) {
           throw CommunityException(
               e.message.contains('security') || e.statusCode == '403' ? 'Only office holders can upload pictures.' : e.message);
         }
-        return _client.storage.from('campus-media').getPublicUrl(path);
+        return bucket.getPublicUrl(path);
       });
 
   // ------------------------------------------------------------- policies

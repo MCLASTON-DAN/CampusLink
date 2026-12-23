@@ -12,7 +12,6 @@ import '../requests/new_request_sheet.dart';
 import 'exam_import.dart';
 import 'package:file_picker/file_picker.dart';
 
-final myExamsProvider = FutureProvider.autoDispose((ref) => ref.watch(repositoryProvider).myExams());
 final _papersProvider = FutureProvider.autoDispose((ref) => ref.watch(repositoryProvider).examPapers());
 
 
@@ -71,7 +70,7 @@ class ExamsScreen extends ConsumerWidget {
             (days[DateTime(e.date.year, e.date.month, e.date.day)] ??= []).add(e);
           }
           return RefreshIndicator(
-            onRefresh: () async => ref.invalidate(myExamsProvider),
+            onRefresh: () => pullRefresh(ref, [myExamsProvider.future]),
             child: ListView(padding: const EdgeInsets.fromLTRB(12, 8, 12, 90), children: [
               if (clashes.isNotEmpty)
                 Card(

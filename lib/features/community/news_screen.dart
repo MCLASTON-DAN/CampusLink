@@ -38,27 +38,30 @@ class NewsScreen extends ConsumerStatefulWidget {
 class _NewsScreenState extends ConsumerState<NewsScreen> {
   String? _kind;
   final _more = <Post>[]; // older pages loaded with "Load more"
-  bool _loadingMore = false;
+  bool _loadingMore = false, _moreFailed = false;
   bool _end = false;
 
   void _setKind(String? k) => setState(() {
         _kind = k;
         _more.clear();
         _end = false;
+        _moreFailed = false;
       });
 
   Future<void> _loadMore(List<Post> first) async {
     final all = [...first, ..._more];
-    if (all.isEmpty) return;
-    setState(() => _loadingMore = true);
+    if (all.isEmpty || _loadingMore) return;
+    setState(() => (_loadingMore = true, _moreFailed = false));
     try {
-      final page = await ref.read(communityProvider).posts(kind: _kind, before: all.last.publishedAt);
-      if (mounted) setState(() {
+      final kind = _kind;
+      final page = await ref.read(communityProvider).posts(kind: kind, before: all.last.publishedAt);
+      // Switched to another filter while waiting? Then this page is not for it.
+      if (mounted && kind == _kind) setState(() {
         _more.addAll(page);
         _end = page.length < 20;
       });
     } catch (_) {
-      if (mounted) showSnack(context, 'Could not load more. Check your connection.');
+      if (mounted) setState(() => _moreFailed = true);
     }
     if (mounted) setState(() => _loadingMore = false);
   }
@@ -114,8 +117,9 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
                         setState(() {
                           _more.clear();
                           _end = false;
+                          _moreFailed = false;
                         });
-                        return ref.refresh(postsProvider(_kind).future);
+                        await pullRefresh(ref, [postsProvider(_kind).future]);
                       },
                       child: Builder(builder: (context) {
                         final all = [...list, ..._more];
@@ -129,13 +133,7 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
                               constraints: const BoxConstraints(maxWidth: 720),
                               child: i < all.length
                                   ? PostCard(all[i])
-                                  : Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 8),
-                                      child: OutlinedButton(
-                                        onPressed: _loadingMore ? null : () => _loadMore(list),
-                                        child: Text(_loadingMore ? 'Loading…' : 'Load more'),
-                                      ),
-                                    ),
+                                  : LoadMoreRow(busy: _loadingMore, failed: _moreFailed, onLoad: () => _loadMore(list)),
                             ),
                           ),
                         );
@@ -247,6 +245,7 @@ class _PostDetailState extends ConsumerState<PostDetailScreen> {
   final _likeKey = GlobalKey<LikeButtonState>();
   Post? _post;
   bool _loading = true;
+  Object? _error;
   int? _views; // only filled for the posting office and admins
 
   @override
@@ -257,11 +256,16 @@ class _PostDetailState extends ConsumerState<PostDetailScreen> {
 
   Future<void> _load() async {
     final api = ref.read(communityProvider);
-    final p = await api.post(widget.postId);
-    if (mounted) setState(() {
-      _post = p;
-      _loading = false;
-    });
+    final Post? p;
+    try {
+      p = await api.post(widget.postId);
+    } catch (e) {
+      // Before: no network here meant a spinner that never stopped.
+      if (mounted) setState(() => (_error = e, _loading = false));
+      return;
+    }
+    if (!mounted) return;
+    setState(() => (_post = p, _error = null, _loading = false));
     if (p == null) return;
     if (widget.openComments) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -289,7 +293,12 @@ class _PostDetailState extends ConsumerState<PostDetailScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : p == null
-              ? const EmptyState(icon: Icons.search_off_rounded, title: 'Post not found')
+              ? _error != null
+                  ? LoadFailed(_error!, onRetry: () {
+                      setState(() => _loading = true);
+                      _load();
+                    })
+                  : const EmptyState(icon: Icons.search_off_rounded, title: 'Post not found')
               : PageBody(maxWidth: 760, children: [
                   if (MediaBanner.has(coverUrl: p.coverPath, videoUrl: p.videoUrl)) ...[
                     DoubleTapLike(
@@ -490,6 +499,8 @@ class _ComposeState extends ConsumerState<ComposePostScreen> {
       if (mounted) showSnack(context, e.message);
     } on FormatException catch (e) {
       if (mounted) showSnack(context, e.message);
+    } catch (e) {
+      if (mounted) showSnack(context, friendlyError(e));
     }
     if (mounted) setState(() => _uploading = false);
   }

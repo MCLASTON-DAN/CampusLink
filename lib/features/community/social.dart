@@ -265,6 +265,7 @@ class _CommentThreadState extends ConsumerState<CommentThread> {
   Comment? _replyTo;
   bool _busy = false;
   bool _loading = true;
+  Object? _error;
 
   @override
   void initState() {
@@ -283,12 +284,14 @@ class _CommentThreadState extends ConsumerState<CommentThread> {
     final api = ref.read(communityProvider);
     try {
       final l = await api.comments(widget.targetType, widget.targetId);
-      if (mounted) setState(() => (_list = l, _loading = false));
+      if (mounted) setState(() => (_list = l, _error = null, _loading = false));
       // Like counts come second, so comments show without waiting for them.
-      final likes = await api.likeCounts('comment', [for (final c in l) c.id]);
-      if (mounted) setState(() => _likes = likes);
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      try {
+        final likes = await api.likeCounts('comment', [for (final c in l) c.id]);
+        if (mounted) setState(() => _likes = likes);
+      } catch (_) {/* the comments are there; only the hearts are missing */}
+    } catch (e) {
+      if (mounted) setState(() => (_error = e, _loading = false));
     }
   }
 
@@ -384,10 +387,15 @@ class _CommentThreadState extends ConsumerState<CommentThread> {
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('Comments (${_list.length})', style: t.textTheme.titleMedium),
+      Text(_error != null && _list.isEmpty ? 'Comments' : 'Comments (${_list.length}${_list.length >= 200 ? '+' : ''})', style: t.textTheme.titleMedium),
       Text('Comments always show your real name.', style: t.textTheme.bodySmall),
       if (_loading) const Padding(padding: EdgeInsets.all(12), child: LinearProgressIndicator()),
-      if (!_loading && _list.isEmpty)
+      if (_error != null)
+        Row(children: [
+          Expanded(child: Text('Comments did not load. ${friendlyError(_error!)}', style: t.textTheme.bodySmall)),
+          TextButton(onPressed: _load, child: const Text('Try again')),
+        ]),
+      if (!_loading && _error == null && _list.isEmpty)
         Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('No comments yet. Start the conversation.', style: t.textTheme.bodySmall)),
       for (final c in top) ...[
         item(c),

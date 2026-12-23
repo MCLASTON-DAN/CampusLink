@@ -43,6 +43,7 @@ import 'features/hubs/hubs.dart';
 import 'features/install/install_screen.dart';
 import 'features/directory/directory_screen.dart';
 import 'features/directory/office_detail_screen.dart';
+import 'features/engage/feedback_inbox.dart';
 import 'features/engage/engage_screen.dart';
 import 'features/home/home_screen.dart';
 import 'features/profile/profile_screen.dart';
@@ -192,6 +193,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/account/devices', builder: (_, __) => const DevicesScreen()),
           GoRoute(path: '/update', builder: (_, __) => const UpdateDetailsScreen()),
           GoRoute(path: '/moderation', builder: (_, __) => const ModerationLogScreen()),
+          GoRoute(path: '/feedback', builder: (_, __) => const FeedbackInboxScreen()),
           GoRoute(path: '/reports', builder: (_, __) => const ReportsScreen()),
           GoRoute(path: '/campuses', builder: (_, __) => const CampusesScreen()),
           GoRoute(path: '/members', builder: (_, __) => const MembersScreen()),

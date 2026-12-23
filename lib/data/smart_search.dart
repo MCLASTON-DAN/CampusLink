@@ -1,3 +1,4 @@
+import 'community_models.dart' show Post;
 import 'models.dart';
 
 /// Lightweight on-device search: keyword overlap + fuzzy prefix matching +
@@ -36,6 +37,12 @@ class SmartSearch {
     'when', 'about', 'with', 'get', 'need', 'help', 'me', 'and', 'of', 'in', 'on', 'at', 'want', 'have',
   };
 
+  /// The longest meaningful word: what the database looks for in notices.
+  static String? mainWord(String query) {
+    final t = _tokens(query)..sort((a, b) => b.length.compareTo(a.length));
+    return t.firstOrNull;
+  }
+
   static double _score(List<String> q, String haystack, {double weight = 1}) {
     final h = haystack.toLowerCase();
     var s = 0.0;
@@ -58,6 +65,7 @@ class SmartSearch {
     String query, {
     required List<HelpOffice> offices,
     required List<Announcement> announcements,
+    List<Post> posts = const [],
     required List<CampusEvent> events,
     required List<StudyGroup> groups,
     required List<Club> clubs,
@@ -71,7 +79,7 @@ class SmartSearch {
       if (s > 0) {
         hits.add(SearchHit(
           title: o.name,
-          subtitle: '${o.location} · ${o.openHours ?? ''}',
+          subtitle: [o.location, if ((o.openHours ?? '').isNotEmpty) o.openHours!].join(' · '),
           route: '/directory/${o.id}',
           score: s,
           kind: 'office',
@@ -84,16 +92,22 @@ class SmartSearch {
         hits.add(SearchHit(title: a.title, subtitle: 'Announcement', route: '/announcements', score: s, kind: 'announcement'));
       }
     }
+    for (final p in posts) {
+      final s = _score(q, '${p.title} ${p.body}');
+      if (s > 0) {
+        hits.add(SearchHit(title: p.title, subtitle: '${p.kindLabel} · ${p.publisherName}', route: '/news/${p.id}', score: s, kind: 'news'));
+      }
+    }
     for (final e in events) {
       final s = _score(q, '${e.title} ${e.description} ${e.organiser ?? ''} ${e.location ?? ''}');
       if (s > 0) {
-        hits.add(SearchHit(title: e.title, subtitle: 'Event · ${e.location ?? ''}', route: '/engage', score: s, kind: 'event'));
+        hits.add(SearchHit(title: e.title, subtitle: ['Event', if ((e.location ?? '').isNotEmpty) e.location!].join(' · '), route: '/events/${e.id}', score: s, kind: 'event'));
       }
     }
     for (final g in groups) {
       final s = _score(q, '${g.name} ${g.courseCode} ${g.description}');
       if (s > 0) {
-        hits.add(SearchHit(title: g.name, subtitle: 'Study group · ${g.courseCode}', route: '/study', score: s, kind: 'group'));
+        hits.add(SearchHit(title: g.name, subtitle: 'Study group · ${g.courseCode}', route: '/groups', score: s, kind: 'group'));
       }
     }
     for (final c in clubs) {

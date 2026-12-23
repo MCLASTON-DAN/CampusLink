@@ -101,7 +101,11 @@ final currentUserProvider = StreamProvider<Profile?>(
 /// Who is signed in (just the id). Every list below watches it, so when one
 /// person signs out and another signs in on the same phone, nothing from the
 /// first person is shown to the second.
-final _whoProvider = Provider<String?>((ref) => ref.watch(currentUserProvider).valueOrNull?.id);
+///
+/// The stream needs a moment to give its first value. Without the second half,
+/// "nobody" came first and every list was downloaded twice at each start.
+final _whoProvider = Provider<String?>(
+    (ref) => (ref.watch(currentUserProvider).valueOrNull ?? ref.watch(repositoryProvider).currentUserSync)?.id);
 
 CampusRepository _repo(Ref ref) {
   ref.watch(_whoProvider);
@@ -127,17 +131,19 @@ final myRequestsProvider =
 final requestUpdatesProvider = FutureProvider.autoDispose
     .family<List<RequestUpdate>, String>((ref, id) => _repo(ref).requestUpdates(id));
 
-final tutorsProvider = FutureProvider.autoDispose((ref) => _repo(ref).tutors());
-
+/// Study groups matching a search ('' = all).
 final studyGroupsProvider =
-    FutureProvider.autoDispose((ref) => _repo(ref).studyGroups());
+    FutureProvider.autoDispose.family<List<StudyGroup>, String>((ref, query) => _repo(ref).studyGroups(query: query));
+final studyGroupProvider = FutureProvider.autoDispose.family<StudyGroup?, String>((ref, id) => _repo(ref).studyGroup(id));
+
+/// One request, even an old one that is no longer in the list.
+final requestProvider = FutureProvider.autoDispose.family<HelpRequest?, String>((ref, id) => _repo(ref).request(id));
 
 final pollsProvider = FutureProvider.autoDispose((ref) => _repo(ref).polls());
 
-final buddyPairProvider =
-    FutureProvider.autoDispose((ref) => _repo(ref).myBuddyPair());
+final buddiesProvider = FutureProvider.autoDispose((ref) => _repo(ref).myBuddies());
 
-final mentorsProvider = FutureProvider.autoDispose((ref) => _repo(ref).mentors());
+final feedbackInboxProvider = FutureProvider.autoDispose((ref) => _repo(ref).feedbackInbox());
 
 final eventsProvider = FutureProvider.autoDispose(
     (ref) => _cached(ref, 'events', () => _repo(ref).events(), _eventToCache, CampusEvent.fromMap));
@@ -147,25 +153,33 @@ final clubsProvider = FutureProvider.autoDispose((ref) => _repo(ref).clubs());
 final timetableProvider = FutureProvider.autoDispose((ref) => _cached(
     ref, 'timetable', () => _repo(ref).timetable(), (t) => t.toMap(), TimetableEntry.fromMap));
 
-/// "Where do I go?" – searches offices, announcements, events, groups, clubs.
+/// My exam dates, saved on the phone: they must open even with no data bundle.
+final myExamsProvider = FutureProvider.autoDispose((ref) => _cached(ref, 'exams', () => _repo(ref).myExams(),
+    (e) => {...e.toMap(), 'official': e.official}, (m) => ExamEntry.fromMap(m, official: m['official'] == true)));
+
+/// "Where do I go?": offices, notices, news, events, groups and clubs.
+/// Offices, events, groups and clubs are loaded once and then searched on the
+/// phone (before, all five lists were downloaded again for every letter typed).
+/// Notices and news are searched by the database, so old ones are found too.
 final smartSearchProvider =
     FutureProvider.autoDispose.family<List<SearchHit>, String>((ref, query) async {
-  if (query.trim().length < 2) return const [];
-  final repo = _repo(ref);
-  final results = await Future.wait([
-    repo.offices(),
-    repo.announcements(),
-    repo.events(),
-    repo.studyGroups(),
-    repo.clubs(),
-  ]);
+  final word = SmartSearch.mainWord(query);
+  if (word == null) return const [];
+  final (offices, events, groups, clubs, notices) = await (
+    ref.watch(officesProvider.future),
+    ref.watch(eventsProvider.future),
+    ref.watch(studyGroupsProvider('').future),
+    ref.watch(clubsProvider.future),
+    _repo(ref).searchNotices(word),
+  ).wait;
   return SmartSearch.run(
     query,
-    offices: results[0] as List<HelpOffice>,
-    announcements: results[1] as List<Announcement>,
-    events: results[2] as List<CampusEvent>,
-    groups: results[3] as List<StudyGroup>,
-    clubs: results[4] as List<Club>,
+    offices: offices,
+    announcements: notices.announcements,
+    posts: notices.posts,
+    events: events,
+    groups: groups,
+    clubs: clubs,
   );
 });
 
@@ -225,7 +239,7 @@ Map<String, dynamic> _eventToCache(CampusEvent e) =>
 /// The lists the "Try again" button reloads.
 void retryOffline(WidgetRef ref) {
   for (final p in [announcementsProvider, eventsProvider, timetableProvider, featuredEventsProvider,
-      courseNoticesProvider, notificationsProvider]) {
+      courseNoticesProvider, notificationsProvider, myExamsProvider]) {
     ref.invalidate(p);
   }
   ref.invalidate(postsProvider);

@@ -44,61 +44,34 @@ class RequestsScreen extends ConsumerWidget {
               action: FilledButton(onPressed: () => showNewRequestSheet(context, ref), child: const Text('Create one')),
             );
           }
-          final openCount = list.where((r) => r.status == RequestStatus.open || r.status == RequestStatus.inProgress).length;
+          final mine = <HelpRequest>[], office = <HelpRequest>[];
+          var active = 0;
+          for (final r in list) {
+            (r.studentId == user?.id ? mine : office).add(r);
+            if (r.status == RequestStatus.open || r.status == RequestStatus.inProgress) active++;
+          }
+          final names = {for (final o in offices) o.id: o.name};
+          final rows = <Widget Function()>[
+            () => Row(children: [
+                  _Stat('Active', '$active', Brand.violet),
+                  const SizedBox(width: 10),
+                  // Only the latest 100 finished ones are loaded.
+                  _Stat('Finished', list.length - active >= 100 ? '100+' : '${list.length - active}', const Color(0xFF059669)),
+                ]),
+            () => const SizedBox(height: 16),
+            if (office.isNotEmpty) () => TopicGroups(requests: office, offices: offices),
+            if (mine.isNotEmpty) () => const SectionHeader('Sent by me'),
+            for (final r in mine) () => _RequestCard(r, officeName: names[r.officeId] ?? 'General desk'),
+            if (office.isNotEmpty) () => const SectionHeader('For my office'),
+            for (final r in office) () => _RequestCard(r, officeName: names[r.officeId] ?? 'General desk'),
+          ];
           return RefreshIndicator(
-            onRefresh: () async => ref.invalidate(myRequestsProvider),
-            child: ListView(
+            onRefresh: () => pullRefresh(ref, [myRequestsProvider.future]),
+            child: ListView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 90),
-              children: [
-                Row(
-                  children: [
-                    _Stat('Active', openCount, Brand.violet),
-                    const SizedBox(width: 10),
-                    _Stat('Resolved', list.where((r) => r.status == RequestStatus.resolved).length, const Color(0xFF059669)),
-                    const SizedBox(width: 10),
-                    _Stat('Total', list.length, Brand.indigo),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                TopicGroups(
-                  requests: list.where((r) => r.studentId != user?.id).toList(),
-                  offices: offices,
-                ),
-                for (final (i, r) in [
-                  ...list.where((r) => r.studentId == user?.id),
-                  ...list.where((r) => r.studentId != user?.id),
-                ].indexed) ...[
-                  if (i == 0 && r.studentId == user?.id) const SectionHeader('Sent by me'),
-                  if (r.studentId != user?.id && (i == 0 || list.where((x) => x.studentId == user?.id).length == i))
-                    const SectionHeader('For my office'),
-                  Card(
-                    child: ListTile(
-                      onTap: () => context.go('/requests/${r.id}'),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                      title: Text(r.title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          '${offices.where((o) => o.id == r.officeId).firstOrNull?.name ?? 'General'} · updated ${friendlyDate(r.updatedAt)}',
-                        ),
-                      ),
-                      trailing: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          StatusChip(r.status.label, color: statusColor(r.status)),
-                          if (r.priority == 'urgent')
-                            const Padding(
-                              padding: EdgeInsets.only(top: 4),
-                              child: Text('URGENT', style: TextStyle(fontSize: 10, color: Brand.coral, fontWeight: FontWeight.w800)),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-              ],
+              itemCount: rows.length,
+              itemBuilder: (_, i) => rows[i](),
             ),
           );
         },
@@ -107,10 +80,44 @@ class RequestsScreen extends ConsumerWidget {
   }
 }
 
+class _RequestCard extends StatelessWidget {
+  const _RequestCard(this.r, {required this.officeName});
+  final HelpRequest r;
+  final String officeName;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Card(
+          child: ListTile(
+            onTap: () => context.push('/requests/${r.id}'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            title: Text(r.title, style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('$officeName · updated ${friendlyDate(r.updatedAt)}'),
+            ),
+            trailing: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                StatusChip(r.status.label, color: statusColor(r.status)),
+                if (r.priority == 'urgent')
+                  const Padding(
+                    padding: EdgeInsets.only(top: 4),
+                    child: Text('URGENT', style: TextStyle(fontSize: 10, color: Brand.coral, fontWeight: FontWeight.w800)),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+}
+
 class _Stat extends StatelessWidget {
   const _Stat(this.label, this.value, this.color);
   final String label;
-  final int value;
+  final String value;
   final Color color;
 
   @override
@@ -125,7 +132,7 @@ class _Stat extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('$value', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: color)),
+            Text(value, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: color)),
             Text(label, style: Theme.of(context).textTheme.bodySmall),
           ],
         ),
@@ -190,7 +197,7 @@ class TopicGroups extends ConsumerWidget {
       ref.invalidate(myRequestsProvider);
       if (context.mounted) showSnack(context, 'Sent to $n students.');
     } catch (e) {
-      if (context.mounted) showSnack(context, '$e'.replaceFirst('Exception: ', ''));
+      if (context.mounted) showSnack(context, friendlyError(e));
     }
   }
 

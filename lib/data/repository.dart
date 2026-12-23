@@ -1,3 +1,4 @@
+import 'community_models.dart' show Post;
 import 'community_repository.dart';
 import 'exams.dart';
 import 'group_chat.dart';
@@ -29,14 +30,21 @@ abstract class CampusRepository {
   Future<Profile> updateProfile(Profile p);
 
   // ---- announcements ----
-  Future<List<Announcement>> announcements();
+  /// Pinned first, then newest, [limit] at a time. [before]: the next page,
+  /// older than this (pinned ones are only on the first page).
+  Future<List<Announcement>> announcements({int limit = 30, DateTime? before});
+
+  /// Announcements and news whose words match, however old they are.
+  Future<({List<Announcement> announcements, List<Post> posts})> searchNotices(String word);
   Future<void> postAnnouncement(Announcement a);
 
   // ---- help directory ----
   Future<List<HelpOffice>> offices();
 
   // ---- help requests ----
+  /// Everything still open, plus the latest finished ones.
   Future<List<HelpRequest>> myRequests();
+  Future<HelpRequest?> request(String id);
   Future<List<RequestUpdate>> requestUpdates(String requestId);
   Future<HelpRequest> createRequest(HelpRequest r);
 
@@ -61,8 +69,9 @@ abstract class CampusRepository {
   Future<void> addRequestUpdate(RequestUpdate u, {RequestStatus? newStatus});
 
   // ---- study ----
-  Future<List<Profile>> tutors();
-  Future<List<StudyGroup>> studyGroups();
+  /// My groups first, then the newest. [query] matches the name or unit code.
+  Future<List<StudyGroup>> studyGroups({String query = ''});
+  Future<StudyGroup?> studyGroup(String id);
   Future<StudyGroup> createStudyGroup(StudyGroup g);
   Future<void> toggleGroupMembership(String groupId, bool join);
 
@@ -71,12 +80,17 @@ abstract class CampusRepository {
   Future<void> vote(String pollId, int optionIndex);
 
   // ---- buddy ----
-  Future<BuddyPair?> myBuddyPair();
-  Future<BuddyPair> requestBuddy();
-  Future<List<Profile>> mentors();
+  /// My mentor, or the students I mentor.
+  Future<List<BuddyPair>> myBuddies();
+
+  /// Matched with the mentor who has the fewest students, or put in the queue
+  /// until one volunteers. Returns true when matched now.
+  Future<bool> requestBuddy();
 
   // ---- engagement ----
   Future<void> submitFeedback({required String topic, required String message, String? sentiment});
+  /// For staff who review feedback. There is no name on it, ever.
+  Future<List<FeedbackNote>> feedbackInbox();
   Future<List<CampusEvent>> events();
   Future<List<Club>> clubs();
 

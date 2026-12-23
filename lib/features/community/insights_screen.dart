@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../widgets/common.dart';
 import '../../data/community_models.dart';
 import '../../data/providers.dart';
 import '../../widgets/section.dart';
@@ -26,7 +27,7 @@ class PostInsightsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('View details')),
       body: RefreshIndicator(
-        onRefresh: () async => ref.invalidate(_insightsProvider),
+        onRefresh: () => pullRefresh(ref, [_insightsProvider.future]),
         child: PageBody(maxWidth: 900, children: [
           SegmentedButton<int>(
             segments: const [

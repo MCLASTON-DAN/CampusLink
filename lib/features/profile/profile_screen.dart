@@ -65,28 +65,13 @@ class ProfileScreen extends ConsumerWidget {
                 SwitchListTile(
                   secondary: const Icon(Icons.school_rounded),
                   title: const Text('I can tutor other students'),
-                  subtitle: Text(user.tutorSubjects.isEmpty ? 'Add subjects to appear in Find a tutor' : user.tutorSubjects.join(', ')),
+                  subtitle: const Text('Students find you by the units and prices you set'),
                   value: user.isTutor,
                   onChanged: (v) async {
-                    var subjects = user.tutorSubjects;
-                    if (v && subjects.isEmpty) {
-                      final c = TextEditingController();
-                      final ok = await showDialog<bool>(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Text('What can you tutor?'),
-                          content: TextField(controller: c, decoration: const InputDecoration(hintText: 'Python, Statistics, Java')),
-                          actions: [
-                            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
-                          ],
-                        ),
-                      );
-                      if (ok != true) return;
-                      subjects = c.text.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
-                    }
-                    await ref.read(repositoryProvider).updateProfile(user.copyWith(isTutor: v, tutorSubjects: subjects));
-                    ref.invalidate(tutorsProvider);
+                    if (!await trySave(context, () => ref.read(repositoryProvider).updateProfile(user.copyWith(isTutor: v)))) return;
+                    ref.invalidate(tutorCardsProvider);
+                    // Tutors are found by their units, so go straight to adding them.
+                    if (v && context.mounted) context.push('/tutors/profile');
                   },
                 ),
                 SwitchListTile(
@@ -94,8 +79,8 @@ class ProfileScreen extends ConsumerWidget {
                   title: const Text('I can mentor a first-year'),
                   value: user.isBuddyMentor,
                   onChanged: (v) async {
-                    await ref.read(repositoryProvider).updateProfile(user.copyWith(isBuddyMentor: v));
-                    ref.invalidate(mentorsProvider);
+                    await trySave(context, () => ref.read(repositoryProvider).updateProfile(user.copyWith(isBuddyMentor: v)));
+                    ref.invalidate(buddiesProvider);
                   },
                 ),
               ],
@@ -154,6 +139,8 @@ class ProfileScreen extends ConsumerWidget {
                 ActionTile(icon: Icons.badge_rounded, title: 'Team & roles', subtitle: 'Give office, lecturer or staff roles in one tap', color: const Color(0xFF2E9E5B), onTap: () => context.push('/team')),
               if (user.canModerate)
                 ActionTile(icon: Icons.flag_rounded, title: 'Reports', subtitle: 'What students flagged', color: const Color(0xFFE53935), onTap: () => context.push('/reports')),
+              if (user.canModerate)
+                ActionTile(icon: Icons.inbox_rounded, title: 'Feedback', subtitle: 'Anonymous messages from students', color: const Color(0xFF059669), onTap: () => context.push('/feedback')),
               if (user.canModerate)
                 ActionTile(icon: Icons.report_gmailerrorred_rounded, title: 'Tutor reports', subtitle: 'Reasons and shares, per tutor', color: const Color(0xFFB91C1C), onTap: () => context.push('/tutor-reports')),
               if (user.canEditDirectory)
@@ -305,12 +292,12 @@ class _ProfileHeader extends ConsumerWidget {
       await ref.read(repositoryProvider).updateProfile(user.copyWith(avatarPath: url));
       if (context.mounted) showSnack(context, 'Photo updated');
     } catch (e) {
-      if (context.mounted) showSnack(context, '$e');
+      if (context.mounted) showSnack(context, friendlyError(e));
     }
   }
 
   Future<void> _removePhoto(BuildContext context, WidgetRef ref) async {
-    await ref.read(repositoryProvider).updateProfile(Profile.fromMap({...user.toMap(), 'avatar_path': null}));
+    await trySave(context, () => ref.read(repositoryProvider).updateProfile(Profile.fromMap({...user.toMap(), 'avatar_path': null})));
   }
 
   Future<void> _setStatus(BuildContext context, WidgetRef ref) async {

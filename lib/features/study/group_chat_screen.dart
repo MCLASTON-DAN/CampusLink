@@ -73,7 +73,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = 'Only members can read this chat.';
+          _error = '$e'.contains('members') ? 'Only members can read this chat.' : friendlyError(e);
         });
       }
     }
@@ -254,8 +254,9 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
               subtitle: const Text('People ask to join and you approve them.'),
               value: g.inviteOnly,
               onChanged: (v) async {
-                await _repo.setGroupPrivacy(_id, v ? 'invite' : 'open');
+                if (!await trySave(context, () => _repo.setGroupPrivacy(_id, v ? 'invite' : 'open'))) return;
                 ref.invalidate(studyGroupsProvider);
+                ref.invalidate(studyGroupProvider(_id));
                 if (sheet.mounted) Navigator.pop(sheet);
               },
             ),
@@ -270,7 +271,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     tooltip: 'Decline',
                     icon: const Icon(Icons.close_rounded),
                     onPressed: () async {
-                      await _repo.decideGroupRequest(a.id, approve: false);
+                      if (!await trySave(context, () => _repo.decideGroupRequest(a.id, approve: false))) return;
                       setS(() => asks.remove(a));
                     },
                   ),
@@ -278,7 +279,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                     tooltip: 'Approve',
                     icon: const Icon(Icons.check_rounded, color: Color(0xFF14A44D)),
                     onPressed: () async {
-                      await _repo.decideGroupRequest(a.id, approve: true);
+                      if (!await trySave(context, () => _repo.decideGroupRequest(a.id, approve: true))) return;
                       setS(() => asks.remove(a));
                       ref.invalidate(_membersProvider(_id));
                       ref.invalidate(studyGroupsProvider);
@@ -296,7 +297,7 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
   @override
   Widget build(BuildContext context) {
     final me = ref.watch(currentUserProvider).valueOrNull?.id;
-    final g = ref.watch(studyGroupsProvider).valueOrNull?.where((x) => x.id == _id).firstOrNull;
+    final g = ref.watch(studyGroupProvider(_id)).valueOrNull;
     final owner = g != null && g.ownerId == me;
     final members = ref.watch(_membersProvider(_id)).valueOrNull ?? const <GroupMember>[];
     final asks = owner ? (ref.watch(_asksProvider(_id)).valueOrNull?.length ?? 0) : 0;

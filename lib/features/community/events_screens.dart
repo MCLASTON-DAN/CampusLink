@@ -97,8 +97,6 @@ class FeaturedEventsBanner extends ConsumerWidget {
   }
 }
 
-final eventListProvider = FutureProvider.autoDispose((ref) => ref.watch(repositoryProvider).events());
-
 class EventsListScreen extends ConsumerWidget {
   const EventsListScreen({super.key, this.embedded = false});
   final bool embedded;
@@ -119,20 +117,23 @@ class EventsListScreen extends ConsumerWidget {
           ? FloatingActionButton.extended(
               onPressed: () async {
                 await context.push('/events/new');
-                ref.invalidate(eventListProvider);
+                ref.invalidate(eventsProvider);
               },
               icon: const Icon(Icons.add),
               label: const Text('Event'))
           : null,
       body: AsyncBody(
-        value: ref.watch(eventListProvider),
-        onRetry: () => ref.invalidate(eventListProvider),
+        value: ref.watch(eventsProvider),
+        onRetry: () => ref.invalidate(eventsProvider),
         builder: (list) {
           final now = DateTime.now();
           final up = list.where((e) => e.status == 'published' && e.startsAt.isAfter(now.subtract(const Duration(hours: 3)))).toList()
             ..sort((a, b) => a.startsAt.compareTo(b.startsAt));
           if (up.isEmpty) return const EmptyState(icon: Icons.event_busy_rounded, title: 'No upcoming events');
-          return ListView.builder(
+          return RefreshIndicator(
+            onRefresh: () => pullRefresh(ref, [eventsProvider.future]),
+            child: ListView.builder(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
             itemCount: up.length,
             itemBuilder: (_, i) => Center(
@@ -141,7 +142,7 @@ class EventsListScreen extends ConsumerWidget {
                 child: Padding(padding: const EdgeInsets.only(bottom: 12), child: EventCard(up[i])),
               ),
             ),
-          );
+          ));
         },
       ),
     );
@@ -159,6 +160,7 @@ class _EventDetailState extends ConsumerState<EventDetailScreen> {
   final _likeKey = GlobalKey<LikeButtonState>();
   CampusEvent? _e;
   bool _loading = true;
+  Object? _error;
   @override
   void initState() {
     super.initState();
@@ -166,12 +168,11 @@ class _EventDetailState extends ConsumerState<EventDetailScreen> {
   }
 
   Future<void> _load() async {
-    final e = await ref.read(communityProvider).event(widget.eventId);
-    if (mounted) {
-      setState(() {
-        _e = e;
-        _loading = false;
-      });
+    try {
+      final e = await ref.read(communityProvider).event(widget.eventId);
+      if (mounted) setState(() => (_e = e, _error = null, _loading = false));
+    } catch (e) {
+      if (mounted) setState(() => (_error = e, _loading = false));
     }
   }
 
@@ -187,7 +188,12 @@ class _EventDetailState extends ConsumerState<EventDetailScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : e == null
-              ? const EmptyState(icon: Icons.search_off_rounded, title: 'Event not found')
+              ? _error != null
+                  ? LoadFailed(_error!, onRetry: () {
+                      setState(() => _loading = true);
+                      _load();
+                    })
+                  : const EmptyState(icon: Icons.search_off_rounded, title: 'Event not found')
               : PageBody(maxWidth: 760, children: [
                   if ((e.coverPath ?? '').isNotEmpty) ...[
                     DoubleTapLike(
@@ -281,6 +287,8 @@ class _ComposeEventState extends ConsumerState<ComposeEventScreen> {
       if (mounted) showSnack(context, e.message);
     } on FormatException catch (e) {
       if (mounted) showSnack(context, e.message);
+    } catch (e) {
+      if (mounted) showSnack(context, friendlyError(e));
     }
     if (mounted) setState(() => _uploading = false);
   }

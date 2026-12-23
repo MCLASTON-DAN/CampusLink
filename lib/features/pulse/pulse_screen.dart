@@ -17,7 +17,12 @@ class PulseScreen extends ConsumerWidget {
       body: AsyncBody(
         value: data,
         onRetry: () => ref.invalidate(pollsProvider),
-        builder: (polls) => ListView(
+        builder: (polls) => polls.isEmpty
+            ? const EmptyState(
+                icon: Icons.monitor_heart_rounded,
+                title: 'No poll right now',
+                subtitle: 'Quick anonymous questions from the university show up here.')
+            : ListView(
           padding: const EdgeInsets.all(16),
           children: [
             GradientCard(
@@ -28,7 +33,7 @@ class PulseScreen extends ConsumerWidget {
                   const SizedBox(width: 14),
                   Expanded(
                     child: Text(
-                      'Quick, anonymous check-ins. Your vote is hashed so nobody — not even staff — can see who chose what.',
+                      'Quick, anonymous check-ins. We keep who voted and what was voted apart, so nobody can see your answer, not even staff.',
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.95), height: 1.4),
                     ),
                   ),
@@ -50,13 +55,13 @@ class _PollCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final voted = poll.myVote != null;
+    final voted = poll.voted;
     final colors = [Brand.indigo, Brand.violet, Brand.coral, Brand.amber, Brand.teal];
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(poll.question, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
             const SizedBox(height: 4),
@@ -79,7 +84,7 @@ class _PollCard extends ConsumerWidget {
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
                         onPressed: () async {
-                          await ref.read(repositoryProvider).vote(poll.id, i);
+                          await trySave(context, () => ref.read(repositoryProvider).vote(poll.id, i));
                           ref.invalidate(pollsProvider);
                         },
                         child: Text(poll.options[i]),

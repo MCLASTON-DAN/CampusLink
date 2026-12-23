@@ -1,4 +1,3 @@
-import 'dart:ui' show ImageFilter;
 import 'dart:convert';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -7,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import '../core/image_tools.dart' show thumbUrl;
 
 /// The 11-letter id inside a YouTube link, or null.
 String? youtubeId(String? url) {
@@ -37,12 +38,20 @@ class DataSaverCtrl extends StateNotifier<bool> {
 }
 
 class NetPicture extends ConsumerStatefulWidget {
-  const NetPicture(this.url, {super.key, this.fit = BoxFit.cover, this.alwaysLoad = false, this.hideWhenSaving = false});
+  const NetPicture(this.url, {super.key, this.fit = BoxFit.cover, this.alwaysLoad = false, this.hideWhenSaving = false, this.fullSize = false, this.decodeWidth});
   final String url;
   final BoxFit fit;
 
   /// Full-screen viewer: the person already asked to see it.
   final bool alwaysLoad;
+
+  /// Keep every pixel (the zoom viewer). Otherwise the picture is opened at the
+  /// size it is shown: a 1600 px photo on a small card took about 8 MB of
+  /// memory each, which is what makes a cheap phone stutter in a long feed.
+  final bool fullSize;
+
+  /// Open it this many pixels wide, whatever the box size.
+  final int? decodeWidth;
 
   /// A decoration (the blurred backdrop): with data saver on, draw nothing.
   final bool hideWhenSaving;
@@ -88,12 +97,23 @@ class _NetPictureState extends ConsumerState<NetPicture> {
         ),
       );
     }
-    final loading = Container(color: s.surfaceContainerHighest);
+    if (widget.fullSize) return _picture(null, fallback);
+    if (widget.decodeWidth != null) return _picture(widget.decodeWidth, fallback);
+    return LayoutBuilder(
+      builder: (context, box) =>
+          _picture(box.maxWidth.isFinite ? (box.maxWidth * MediaQuery.devicePixelRatioOf(context)).ceil() : null, fallback),
+    );
+  }
+
+  Widget _picture(int? pixels, Widget fallback) {
+    final url = widget.url, fit = widget.fit;
+    final loading = Container(color: Theme.of(context).colorScheme.surfaceContainerHighest);
     if (kIsWeb) {
       // The browser keeps its own copy of pictures.
       return Image.network(
         url,
         fit: fit,
+        cacheWidth: pixels,
         // If the picture's server blocks the faster web renderer, still show it.
         webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
         errorBuilder: (_, __, ___) => fallback,
@@ -104,6 +124,7 @@ class _NetPictureState extends ConsumerState<NetPicture> {
     return CachedNetworkImage(
       imageUrl: url,
       fit: fit,
+      memCacheWidth: pixels,
       placeholder: (_, __) => loading,
       errorWidget: (_, __, ___) => fallback,
     );
@@ -157,11 +178,12 @@ class MediaBanner extends StatelessWidget {
         child: Stack(fit: StackFit.expand, children: [
           // Whole picture on a soft blurred copy of itself, so posters with
           // text are never cut off.
-          ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-            child: Opacity(opacity: 0.55, child: NetPicture(pic, hideWhenSaving: true)),
-          ),
-          NetPicture(pic, fit: BoxFit.contain),
+          // (Opened only 24 px wide and stretched: looks blurred, and costs
+          // nothing. A real blur on every card made scrolling jerky.)
+          ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHighest),
+          NetPicture(thumbUrl(pic), hideWhenSaving: true, decodeWidth: 24),
+          ColoredBox(color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.35)),
+          NetPicture(thumbUrl(pic), fit: BoxFit.contain),
           if (id != null)
             Material(
               color: Colors.black.withValues(alpha: 0.18),
@@ -293,7 +315,7 @@ class _PictureViewerState extends State<_PictureViewer> {
               minScale: 1,
               maxScale: 5,
               onInteractionEnd: (_) => setState(() {}),
-              child: SizedBox.expand(child: NetPicture(widget.url, fit: BoxFit.contain, alwaysLoad: true)),
+              child: SizedBox.expand(child: NetPicture(widget.url, fit: BoxFit.contain, alwaysLoad: true, fullSize: true)),
             ),
           ),
         ),

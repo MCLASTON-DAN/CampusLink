@@ -32,7 +32,7 @@ class MyUnitsScreen extends ConsumerWidget {
         label: const Text('Add a unit'),
       ),
       body: RefreshIndicator(
-        onRefresh: () async => ref.invalidate(myUnitsProvider),
+        onRefresh: () => pullRefresh(ref, [myUnitsProvider.future]),
         child: PageBody(maxWidth: 720, children: [
           Text(
             'Lecturers\' messages and exam alerts reach the units you are taking or retaking. '

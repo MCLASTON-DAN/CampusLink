@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -7,12 +9,13 @@ import '../../data/models.dart';
 import '../../data/providers.dart';
 import '../../widgets/common.dart';
 import '../../widgets/confirm_send.dart';
+import '../../widgets/section.dart';
 import '../attachments/attachments.dart';
 import '../community/social.dart';
 
 /// "Seen by" numbers for a set of announcements (only authors and staff get rows back).
 final _seenProvider = FutureProvider.autoDispose.family<Map<String, (int, DateTime?)>, String>(
-    (ref, key) => key.isEmpty ? Future.value(const {}) : SocialApi.instance.seenCounts(key.split(',')));
+    (ref, key) => SocialApi.instance.seenCounts(key.split(',')));
 
 /// Announcements already marked as seen in this session, so we tell the server once.
 final _recorded = <String>{};
@@ -25,46 +28,78 @@ class AnnouncementsScreen extends ConsumerStatefulWidget {
 }
 
 class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
-  String _filter = 'all';
+  static const _pageSize = 30;
+  static const _filters = ['for me', 'all', 'academic', 'finance', 'events', 'welfare', 'general'];
+  String _filter = _filters.first;
 
-  /// "For me" keeps notices that target everyone or match the user's year/faculty/programme.
-  bool _forMe(Announcement a, Profile? u) {
-    if (a.audience == 'all' || u == null) return true;
-    final parts = a.audience.split(':');
-    if (parts.length != 2) return true;
-    return switch (parts[0]) {
-      'year' => u.yearOfStudy?.toString() == parts[1],
-      'faculty' => u.faculty == parts[1],
-      'programme' => u.programme == parts[1],
-      _ => true,
-    };
+  final _older = <Announcement>[]; // pages after the first
+  bool _loadingMore = false, _end = false, _moreFailed = false;
+
+  /// Cards really shown on this screen, sent together a moment later.
+  final _justSeen = <String>{};
+  Timer? _seenTimer;
+
+  @override
+  void dispose() {
+    _seenTimer?.cancel();
+    super.dispose();
   }
 
-  /// Tells the server which notices this person has now seen (after the frame, once each).
-  void _markSeen(List<Announcement> shown) {
-    if (!SocialApi.instance.live) return;
-    final fresh = [
-      for (final a in shown)
-        if (!_recorded.contains(a.id)) a.id
-    ];
-    if (fresh.isEmpty) return;
-    _recorded.addAll(fresh);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      SocialApi.instance.recordAnnouncementViews(fresh).catchError((_) => _recorded.removeAll(fresh));
+  /// "Seen by" must be true: only a card that was drawn counts, not the whole
+  /// list the moment the page opens.
+  void _seen(Announcement a) {
+    if (!SocialApi.instance.live || !_recorded.add(a.id)) return;
+    _justSeen.add(a.id);
+    _seenTimer ??= Timer(const Duration(seconds: 1), () {
+      _seenTimer = null;
+      final ids = _justSeen.toList();
+      _justSeen.clear();
+      SocialApi.instance.recordAnnouncementViews(ids).catchError((_) => _recorded.removeAll(ids));
     });
   }
+
+  void _restart() {
+    _older.clear();
+    _end = false;
+    _moreFailed = false;
+  }
+
+  Future<void> _loadMore(List<Announcement> first) async {
+    if (_loadingMore || _end) return;
+    final all = [...first, ..._older].where((a) => !a.isPinned);
+    setState(() => (_loadingMore = true, _moreFailed = false));
+    try {
+      final page = await ref
+          .read(repositoryProvider)
+          .announcements(limit: _pageSize, before: all.isEmpty ? DateTime.now() : all.last.createdAt);
+      if (mounted) {
+        setState(() {
+          _older.addAll(page);
+          _end = page.length < _pageSize;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _moreFailed = true);
+    }
+    if (mounted) setState(() => _loadingMore = false);
+  }
+
+  bool _show(Announcement a, Profile? me) => switch (_filter) {
+        'all' => true,
+        'for me' => a.isFor(me),
+        _ => a.category == _filter,
+      };
 
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(currentUserProvider).valueOrNull;
     final data = ref.watch(announcementsProvider);
-    final categories = ['all', 'for me', 'academic', 'finance', 'events', 'welfare', 'general'];
 
     return Scaffold(
       appBar: AppBar(title: const Text('Announcements')),
       floatingActionButton: user?.canAnnounce == true
           ? FloatingActionButton.extended(
-              onPressed: () => _compose(context),
+              onPressed: _compose,
               icon: const Icon(Icons.edit_rounded),
               label: const Text('Post'),
             )
@@ -76,14 +111,13 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: categories.length,
+              itemCount: _filters.length,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (_, i) {
-                final c = categories[i];
-                final sel = c == _filter;
+                final c = _filters[i];
                 return ChoiceChip(
                   label: Text(c[0].toUpperCase() + c.substring(1)),
-                  selected: sel,
+                  selected: c == _filter,
                   onSelected: (_) => setState(() => _filter = c),
                 );
               },
@@ -93,38 +127,53 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
             child: AsyncBody(
               value: data,
               onRetry: () => ref.invalidate(announcementsProvider),
-              builder: (list) {
-                final shown = list.where((a) {
-                  if (_filter == 'all') return true;
-                  if (_filter == 'for me') return _forMe(a, user);
-                  return a.category == _filter;
-                }).toList();
-                if (shown.isEmpty) {
-                  return const EmptyState(icon: Icons.campaign_rounded, title: 'Nothing here yet');
+              builder: (first) {
+                final all = [...first, ..._older];
+                final shown = all.where((a) => _show(a, user)).toList();
+                final canMore = !_end && first.length >= _pageSize;
+                final ids = [for (final a in all) a.id];
+                // One question for files and one for "seen by", 30 notices at a time.
+                final files = <String, List<Attachment>>{};
+                final seen = <String, (int, DateTime?)>{};
+                for (var i = 0; i < ids.length; i += _pageSize) {
+                  final part = ids.sublist(i, (i + _pageSize).clamp(0, ids.length));
+                  files.addAll(ref.watch(attachmentsProvider(AttachmentQuery('announcement', part))).valueOrNull ?? const {});
+                  if (user?.canAnnounce == true && SocialApi.instance.live) {
+                    seen.addAll(ref.watch(_seenProvider(part.join(','))).valueOrNull ?? const {});
+                  }
                 }
-                _markSeen(shown);
-                final seenKey =
-                    user?.canAnnounce == true && SocialApi.instance.live ? (shown.map((a) => a.id).toList()..sort()).join(',') : '';
-                final seen = ref.watch(_seenProvider(seenKey)).valueOrNull ?? const {};
-                final query = AttachmentQuery('announcement', [for (final a in shown) a.id]);
-                final files = ref.watch(attachmentsProvider(query)).valueOrNull ?? const {};
                 return RefreshIndicator(
                   onRefresh: () async {
-                    ref.invalidate(announcementsProvider);
+                    setState(_restart);
                     ref.invalidate(_seenProvider);
                     ref.invalidate(attachmentsProvider);
+                    await pullRefresh(ref, [announcementsProvider.future]);
                   },
                   child: ListView.separated(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: shown.length,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+                    itemCount: shown.length + 1,
                     separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (_, i) => _AnnouncementCard(
-                      shown[i],
-                      seen: seen[shown[i].id],
-                      files: files[shown[i].id] ?? const [],
-                      canEditFiles: user != null && !shown[i].isRetracted && (user.isSuperAdmin || user.id == shown[i].authorId),
-                      onFilesChanged: () => ref.invalidate(attachmentsProvider(query)),
-                    ),
+                    itemBuilder: (_, i) {
+                      if (i == shown.length) {
+                        if (canMore) {
+                          return LoadMoreRow(busy: _loadingMore, failed: _moreFailed, onLoad: () => _loadMore(first));
+                        }
+                        return shown.isEmpty
+                            ? const EmptyState(icon: Icons.campaign_rounded, title: 'Nothing here yet')
+                            : const SizedBox.shrink();
+                      }
+                      final a = shown[i];
+                      _seen(a);
+                      return _AnnouncementCard(
+                        a,
+                        key: ValueKey(a.id),
+                        seen: seen[a.id],
+                        files: files[a.id] ?? const [],
+                        canEditFiles: user != null && !a.isRetracted && (user.isSuperAdmin || user.id == a.authorId),
+                        onFilesChanged: () => ref.invalidate(attachmentsProvider),
+                      );
+                    },
                   ),
                 );
               },
@@ -135,111 +184,162 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
     );
   }
 
-  Future<void> _compose(BuildContext context) async {
-    final title = TextEditingController();
-    final body = TextEditingController();
-    var category = 'general';
-    var audience = 'all';
-    var pinned = false;
-    var files = <PickedFile>[];
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: const Text('New announcement'),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(controller: title, decoration: const InputDecoration(labelText: 'Title')),
-                  const SizedBox(height: 10),
-                  TextField(
-                      controller: body,
-                      minLines: 4,
-                      maxLines: 12,
-                      decoration: const InputDecoration(labelText: 'Message', alignLabelWithHint: true)),
-                  const SizedBox(height: 8),
-                  AttachmentPicker(files: files, onChanged: (v) => setS(() => files = v)),
-                  const SizedBox(height: 10),
-                  Row(children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: category,
-                        decoration: const InputDecoration(labelText: 'Category'),
-                        items: [
-                          for (final c in ['general', 'academic', 'finance', 'events', 'welfare'])
-                            DropdownMenuItem(value: c, child: Text(c))
-                        ],
-                        onChanged: (v) => setS(() => category = v ?? 'general'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: audience,
-                        decoration: const InputDecoration(labelText: 'Audience'),
-                        items: const [
-                          DropdownMenuItem(value: 'all', child: Text('Everyone')),
-                          DropdownMenuItem(value: 'year:1', child: Text('Year 1')),
-                          DropdownMenuItem(value: 'faculty:FST', child: Text('FST')),
-                        ],
-                        onChanged: (v) => setS(() => audience = v ?? 'all'),
-                      ),
-                    ),
-                  ]),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Pin to top'),
-                    value: pinned,
-                    onChanged: (v) => setS(() => pinned = v),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Post')),
-          ],
-        ),
-      ),
-    );
-    if (ok != true || title.text.trim().isEmpty || !mounted) return;
-    if (!await confirmBeforeSending(context,
-        title: title.text.trim(),
-        preview: [
-          body.text.trim(),
-          if (files.isNotEmpty) '📎 ${files.length} file${files.length == 1 ? '' : 's'}: ${files.map((f) => f.name).join(', ')}',
-        ].join('\n\n'),
-        reach: 'Everyone on CampusLink. It is an official announcement.',
-        sendLabel: 'Post')) {
-      return;
-    }
-    if (!mounted) return;
-    final id = const Uuid().v4();
-    await ref.read(repositoryProvider).postAnnouncement(Announcement(
-          id: id,
-          title: title.text.trim(),
-          body: body.text.trim(),
-          category: category,
-          audience: audience,
-          isPinned: pinned,
-          createdAt: DateTime.now(),
-        ));
-    if (!mounted) return;
-    if (files.isNotEmpty) showSnack(this.context, 'Posted. Uploading ${files.length} file${files.length == 1 ? '' : 's'}…');
-    await uploadAfterPosting(this.context, 'announcement', id, files);
+  Future<void> _compose() async {
+    final posted = await Navigator.of(context, rootNavigator: true)
+        .push<bool>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => const ComposeAnnouncementScreen()));
+    if (posted != true || !mounted) return;
+    setState(_restart);
     ref.invalidate(announcementsProvider);
     ref.invalidate(attachmentsProvider);
-    if (!mounted) return;
-    showSnack(this.context, 'Announcement posted');
   }
 }
 
+/// Writing an announcement: a full page, so a stray tap outside can't throw the
+/// text away, and nothing is cleared until the server has really saved it.
+class ComposeAnnouncementScreen extends ConsumerStatefulWidget {
+  const ComposeAnnouncementScreen({super.key});
+  @override
+  ConsumerState<ComposeAnnouncementScreen> createState() => _ComposeAnnouncementState();
+}
+
+class _ComposeAnnouncementState extends ConsumerState<ComposeAnnouncementScreen> {
+  static const _audiences = {
+    'all': 'Everyone',
+    'year:1': 'Year 1',
+    'year:2': 'Year 2',
+    'year:3': 'Year 3',
+    'year:4': 'Year 4',
+    'year:5': 'Year 5',
+  };
+
+  /// Chosen once: a second try after a failure can never post it twice.
+  final _id = const Uuid().v4();
+  final _form = GlobalKey<FormState>();
+  final _title = TextEditingController(), _body = TextEditingController();
+  String _category = 'general', _audience = 'all';
+  bool _pinned = false, _busy = false;
+  var _files = <PickedFile>[];
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _body.dispose();
+    super.dispose();
+  }
+
+  Future<void> _post() async {
+    if (_busy || !_form.currentState!.validate()) return;
+    final title = _title.text.trim(), body = _body.text.trim();
+    final sure = await confirmBeforeSending(context,
+        title: title,
+        preview: [
+          body,
+          if (_files.isNotEmpty) '📎 ${_files.length} file${_files.length == 1 ? '' : 's'}: ${_files.map((f) => f.name).join(', ')}',
+        ].join('\n\n'),
+        reach: _audience == 'all'
+            ? 'Everyone on CampusLink gets an alert.'
+            : '${_audiences[_audience]} students get an alert, and anyone who has not filled in their year.',
+        sendLabel: 'Post');
+    if (!sure || !mounted) return;
+    setState(() => _busy = true);
+    final ok = await trySave(
+      context,
+      () => ref.read(repositoryProvider).postAnnouncement(Announcement(
+            id: _id,
+            title: title,
+            body: body,
+            category: _category,
+            audience: _audience,
+            isPinned: _pinned,
+            createdAt: DateTime.now(),
+          )),
+      done: _files.isEmpty ? 'Announcement posted' : 'Posted. Uploading files…',
+    );
+    if (!mounted) return;
+    if (!ok) return setState(() => _busy = false);
+    await uploadAfterPosting(context, 'announcement', _id, _files);
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+        canPop: !_busy && _title.text.isEmpty && _body.text.isEmpty,
+        onPopInvokedWithResult: (gone, _) async {
+          if (gone || _busy) return;
+          final leave = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Throw this away?'),
+              content: const Text('It has not been posted.'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep writing')),
+                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Throw away')),
+              ],
+            ),
+          );
+          if (leave == true && context.mounted) Navigator.pop(context, false);
+        },
+        child: Scaffold(
+          appBar: AppBar(title: const Text('New announcement')),
+          body: Form(
+            key: _form,
+            child: PageBody(maxWidth: 640, children: [
+              TextFormField(
+                controller: _title,
+                maxLength: 120,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Title'),
+                validator: (v) => (v ?? '').trim().length < 5 ? 'Write a clear title (5 letters or more).' : null,
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: _body,
+                minLines: 5,
+                maxLines: 14,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Message', alignLabelWithHint: true),
+                validator: (v) => (v ?? '').trim().length < 10 ? 'Say what people need to know (10 letters or more).' : null,
+              ),
+              const SizedBox(height: 8),
+              AttachmentPicker(files: _files, onChanged: (v) => setState(() => _files = v)),
+              const SizedBox(height: 20),
+              DropdownButtonFormField<String>(
+                initialValue: _audience,
+                decoration: const InputDecoration(labelText: 'Who is it for?'),
+                items: [for (final e in _audiences.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                onChanged: (v) => setState(() => _audience = v ?? 'all'),
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String>(
+                initialValue: _category,
+                decoration: const InputDecoration(labelText: 'Category'),
+                items: [
+                  for (final c in ['general', 'academic', 'finance', 'events', 'welfare'])
+                    DropdownMenuItem(value: c, child: Text(c[0].toUpperCase() + c.substring(1)))
+                ],
+                onChanged: (v) => setState(() => _category = v ?? 'general'),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Pin to top'),
+                subtitle: const Text('Keep it above newer ones. Use it rarely.'),
+                value: _pinned,
+                onChanged: (v) => setState(() => _pinned = v),
+              ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: _busy ? null : _post,
+                icon: const Icon(Icons.campaign_rounded),
+                label: Text(_busy ? 'Posting…' : 'Read it once more, then post'),
+              ),
+            ]),
+          ),
+        ),
+      );
+}
+
 class _AnnouncementCard extends StatelessWidget {
-  const _AnnouncementCard(this.a, {this.seen, this.files = const [], this.canEditFiles = false, this.onFilesChanged});
+  const _AnnouncementCard(this.a, {super.key, this.seen, this.files = const [], this.canEditFiles = false, this.onFilesChanged});
   final Announcement a;
   final (int, DateTime?)? seen;
   final List<Attachment> files;
@@ -362,7 +462,7 @@ class _SeenRowState extends ConsumerState<_SeenRow> {
           TextButton.icon(
             onPressed: _busy ? null : _remind,
             icon: const Icon(Icons.notifications_active_outlined, size: 18),
-            label: const Text("Remind those who haven't seen it"),
+            label: const Text('Remind the rest'),
           ),
       ]),
     );
@@ -389,7 +489,7 @@ class _RetractButton extends ConsumerWidget {
             await ref.read(repositoryProvider).retractAnnouncement(a.id, why);
             ref.invalidate(announcementsProvider);
           } catch (e) {
-            if (context.mounted) showSnack(context, '$e'.replaceFirst('Exception: ', '').replaceFirst(RegExp(r'^.*?: '), ''));
+            if (context.mounted) showSnack(context, friendlyError(e));
           }
         },
       ),

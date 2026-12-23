@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import 'community_local.dart';
 import 'access.dart';
+import 'community_models.dart' show Post;
 import 'models.dart';
 import 'repository.dart';
 import 'seed_data.dart';
@@ -155,13 +156,24 @@ class LocalRepository implements CampusRepository {
 
   // ---- announcements ----
   @override
-  Future<List<Announcement>> announcements() {
-    final list = List.of(_announcements)
+  Future<List<Announcement>> announcements({int limit = 30, DateTime? before}) {
+    final list = _announcements.where((a) => before == null || (!a.isPinned && a.createdAt.isBefore(before))).toList()
       ..sort((a, b) {
         if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
         return b.createdAt.compareTo(a.createdAt);
       });
-    return _tick(list);
+    return _tick(list.take(limit).toList());
+  }
+
+  @override
+  Future<({List<Announcement> announcements, List<Post> posts})> searchNotices(String word) async {
+    final w = word.toLowerCase();
+    bool hit(String title, String body) => '$title $body'.toLowerCase().contains(w);
+    final posts = await community.posts(limit: 200);
+    return (
+      announcements: _announcements.where((a) => hit(a.title, a.body)).take(20).toList(),
+      posts: posts.where((p) => hit(p.title, p.body)).take(20).toList(),
+    );
   }
 
   @override
@@ -175,6 +187,9 @@ class LocalRepository implements CampusRepository {
   Future<List<HelpOffice>> offices() => _tick(community.mergeOffices(SeedData.offices));
 
   // ---- requests ----
+  @override
+  Future<HelpRequest?> request(String id) async => (await myRequests()).where((r) => r.id == id).firstOrNull;
+
   @override
   Future<List<HelpRequest>> myRequests() {
     // Same rule as the database (0016), via access.dart.
@@ -294,10 +309,14 @@ class LocalRepository implements CampusRepository {
 
   // ---- study ----
   @override
-  Future<List<Profile>> tutors() => _tick(SeedData.tutors);
+  Future<List<StudyGroup>> studyGroups({String query = ''}) {
+    final q = query.trim().toLowerCase();
+    final list = _groups.where((g) => q.isEmpty || g.name.toLowerCase().contains(q) || g.courseCode.toLowerCase().contains(q)).toList();
+    return _tick([...list.where((g) => g.hasMember(_user?.id)), ...list.where((g) => !g.hasMember(_user?.id))]);
+  }
 
   @override
-  Future<List<StudyGroup>> studyGroups() => _tick(List.of(_groups));
+  Future<StudyGroup?> studyGroup(String id) => _tick(_group(id));
 
   @override
   Future<StudyGroup> createStudyGroup(StudyGroup g) async {
@@ -338,10 +357,10 @@ class LocalRepository implements CampusRepository {
 
   // ---- buddy ----
   @override
-  Future<BuddyPair?> myBuddyPair() => _tick(_buddy);
+  Future<List<BuddyPair>> myBuddies() => _tick([if (_buddy != null) _buddy!]);
 
   @override
-  Future<BuddyPair> requestBuddy() async {
+  Future<bool> requestBuddy() async {
     final mentor = SeedData.tutors.firstWhere((t) => t.isBuddyMentor);
     _buddy = BuddyPair(
       id: _uuid.v4(),
@@ -349,20 +368,25 @@ class LocalRepository implements CampusRepository {
       mentorId: mentor.id,
       status: 'matched',
       createdAt: DateTime.now(),
+      otherName: mentor.fullName,
+      otherProgramme: mentor.programme,
+      otherYear: mentor.yearOfStudy,
     );
     await _save();
-    return _buddy!;
+    return true;
   }
-
-  @override
-  Future<List<Profile>> mentors() => _tick(SeedData.tutors.where((t) => t.isBuddyMentor).toList());
 
   // ---- engagement ----
   @override
   Future<void> submitFeedback({required String topic, required String message, String? sentiment}) async {
-    _feedback.add({'topic': topic, 'message': message, 'sentiment': sentiment});
+    _feedback.add({'topic': topic, 'message': message, 'sentiment': sentiment, 'created_at': DateTime.now().toIso8601String()});
     await _tick(null);
   }
+
+  @override
+  Future<List<FeedbackNote>> feedbackInbox() => _tick([
+        for (final f in _feedback.reversed) FeedbackNote.fromMap(f)
+      ]);
 
   @override
   Future<List<CampusEvent>> events() => community.upcomingEvents();

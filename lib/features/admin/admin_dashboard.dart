@@ -24,7 +24,7 @@ class AdminDashboardScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Dashboard')),
       body: RefreshIndicator(
-        onRefresh: () async => ref.invalidate(_overviewProvider),
+        onRefresh: () => pullRefresh(ref, [_overviewProvider.future]),
         child: data.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => ListView(children: [

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +11,7 @@ import '../../core/notify/device_notify.dart';
 import '../../core/notify/push.dart';
 import '../../data/community_models.dart';
 import '../../data/providers.dart';
+import '../../widgets/common.dart';
 import '../../widgets/section.dart';
 import '../account/account_api.dart' show AccountApi, UserSettings;
 
@@ -57,7 +59,48 @@ class NotificationHost extends ConsumerStatefulWidget {
   ConsumerState<NotificationHost> createState() => _HostState();
 }
 
-class _HostState extends ConsumerState<NotificationHost> {
+class _HostState extends ConsumerState<NotificationHost> with WidgetsBindingObserver {
+  Timer? _reload;
+  bool _reloadCourses = false;
+  DateTime? _leftAt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// Back in the app after a while: quietly fetch what changed meanwhile, so
+  /// nobody has to pull down to see it.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _leftAt ??= DateTime.now();
+    } else if (state == AppLifecycleState.resumed) {
+      final left = _leftAt;
+      _leftAt = null;
+      if (left != null && _forUser != null && DateTime.now().difference(left) > const Duration(minutes: 2)) retryOffline(ref);
+    }
+  }
+
+  /// One official notice reaches thousands of open phones in the same second.
+  /// The pop-up shows at once (it carries its own text), but each phone waits
+  /// its own random moment before asking the server for the full inbox, so they
+  /// don't all knock together. Personal alerts reload right away.
+  void _reloadSoon(String kind) {
+    if (kind == 'course') _reloadCourses = true;
+    if (_reload != null) return;
+    final toMany = const {'official', 'event', 'course'}.contains(kind);
+    _reload = Timer(Duration(milliseconds: toMany ? 500 + Random().nextInt(7500) : 0), () {
+      _reload = null;
+      if (!mounted) return;
+      ref.invalidate(notificationsProvider);
+      ref.invalidate(announcementsProvider);
+      if (_reloadCourses) ref.invalidate(courseNoticesProvider);
+      _reloadCourses = false;
+    });
+  }
+
   StreamSubscription<AppNotification>? _sub;
   String? _forUser;
   UserSettings _prefs = const UserSettings();
@@ -77,8 +120,7 @@ class _HostState extends ConsumerState<NotificationHost> {
     // Counted once a day for the admin dashboard (numbers only, never names).
     ref.read(communityProvider).touchActivity();
     _sub = ref.read(communityProvider).newNotifications().listen((n) {
-      ref.invalidate(notificationsProvider);
-      if (n.kind == 'course') ref.invalidate(courseNoticesProvider);
+      _reloadSoon(n.kind);
       if (n.kind == 'access') {
         // My role or office changed: reload who I am and what I may see, now.
         ref.read(repositoryProvider).reloadMe();
@@ -126,6 +168,8 @@ class _HostState extends ConsumerState<NotificationHost> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _reload?.cancel();
     _sub?.cancel();
     super.dispose();
   }
@@ -212,7 +256,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Notifications')),
       body: RefreshIndicator(
-        onRefresh: () async => ref.invalidate(notificationsProvider),
+        onRefresh: () => pullRefresh(ref, [notificationsProvider.future]),
         child: PageBody(maxWidth: 760, children: [
           Card(
             child: SwitchListTile(
@@ -231,7 +275,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
           const SizedBox(height: 8),
           ...list.when(
             loading: () => [const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))],
-            error: (e, _) => [Padding(padding: const EdgeInsets.all(24), child: Text('Could not load: $e'))],
+            error: (e, _) => [LoadFailed(e, onRetry: () => ref.invalidate(notificationsProvider))],
             data: (items) => items.isEmpty
                 ? [
                     const Padding(

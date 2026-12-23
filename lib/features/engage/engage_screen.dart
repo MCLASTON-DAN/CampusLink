@@ -154,7 +154,7 @@ class _FeedbackTabState extends ConsumerState<_FeedbackTab> {
   final _msg = TextEditingController();
   String _topic = 'Teaching';
   String _sentiment = 'neutral';
-  bool _sent = false;
+  bool _sent = false, _busy = false;
 
   @override
   void dispose() {
@@ -168,7 +168,7 @@ class _FeedbackTabState extends ConsumerState<_FeedbackTab> {
       return EmptyState(
         icon: Icons.check_rounded,
         title: 'Thank you',
-        subtitle: 'Your feedback was sent anonymously to the Dean of Students.',
+        subtitle: 'Your message reached the staff who review feedback. It carries no name.',
         action: OutlinedButton(onPressed: () => setState(() => _sent = false), child: const Text('Send another')),
       );
     }
@@ -206,11 +206,14 @@ class _FeedbackTabState extends ConsumerState<_FeedbackTab> {
         TextField(controller: _msg, maxLines: 6, decoration: const InputDecoration(labelText: 'Your feedback', hintText: 'What should change? What is working?')),
         const SizedBox(height: 16),
         FilledButton.icon(
-          onPressed: () async {
-            if (_msg.text.trim().isEmpty) return;
-            await ref.read(repositoryProvider).submitFeedback(topic: _topic, message: _msg.text.trim(), sentiment: _sentiment);
-            _msg.clear();
-            if (mounted) setState(() => _sent = true);
+          onPressed: _busy ? null : () async {
+            if (_msg.text.trim().length < 5) return showSnack(context, 'Write a few words first.');
+            setState(() => _busy = true);
+            final ok = await trySave(
+                context, () => ref.read(repositoryProvider).submitFeedback(topic: _topic, message: _msg.text.trim(), sentiment: _sentiment));
+            if (!mounted) return;
+            if (ok) _msg.clear(); // on failure the words stay in the box
+            setState(() => (_busy = false, _sent = ok));
           },
           icon: const Icon(Icons.send_rounded),
           label: const Text('Send anonymously'),

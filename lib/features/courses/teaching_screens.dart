@@ -231,7 +231,7 @@ class UnitRequestsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Unit requests')),
       body: RefreshIndicator(
-        onRefresh: () async => ref.invalidate(unitRequestQueueProvider),
+        onRefresh: () => pullRefresh(ref, [unitRequestQueueProvider.future]),
         child: PageBody(maxWidth: 720, children: [
           ...queue.when(
             loading: () => [const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))],
@@ -381,7 +381,7 @@ class DepartmentsScreen extends ConsumerWidget {
         label: const Text('Add department'),
       ),
       body: RefreshIndicator(
-        onRefresh: () async => ref.invalidate(departmentsProvider),
+        onRefresh: () => pullRefresh(ref, [departmentsProvider.future]),
         child: PageBody(maxWidth: 820, children: [
           Text(
             'A department owns the first letters of unit codes (BIT, BSE). Requests to teach its units go to its heads. '

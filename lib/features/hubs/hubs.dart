@@ -65,10 +65,10 @@ class CampusHubScreen extends ConsumerWidget {
 }
 
 /// Study: learning with other people.
-class StudyHubScreen extends StatelessWidget {
+class StudyHubScreen extends ConsumerWidget {
   const StudyHubScreen({super.key});
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
         appBar: AppBar(title: const Text('Study')),
         body: PageBody(children: [
           const SectionTitle('Learn together'),
@@ -83,7 +83,9 @@ class StudyHubScreen extends StatelessWidget {
             ActionTile(icon: Icons.event_note_rounded, title: 'Exams', subtitle: 'Real dates, clashes and reminders', color: const Color(0xFFB91C1C), onTap: () => context.go('/exams')),
             ActionTile(icon: Icons.menu_book_rounded, title: 'Course units', subtitle: 'Notices from your lecturers, only for your units', color: const Color(0xFFF97316), onTap: () => context.go('/courses')),
             ActionTile(icon: Icons.handshake_rounded, title: 'First-year buddy', subtitle: 'Get matched with a senior mentor', color: const Color(0xFFF59E0B), onTap: () => context.push('/buddy')),
-            ActionTile(icon: Icons.monitor_heart_rounded, title: 'Campus pulse', subtitle: 'Quick anonymous polls', color: const Color(0xFFDB2777), onTap: () => context.push('/pulse')),
+            // Shown only while a poll is open: an always-empty page helps nobody.
+            if (ref.watch(pollsProvider).valueOrNull?.isNotEmpty ?? false)
+              ActionTile(icon: Icons.monitor_heart_rounded, title: 'Campus pulse', subtitle: 'Quick anonymous polls', color: const Color(0xFFDB2777), onTap: () => context.push('/pulse')),
           ]),
         ]),
       );

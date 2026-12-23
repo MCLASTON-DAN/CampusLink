@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -16,6 +18,16 @@ class WhereScreen extends ConsumerStatefulWidget {
 class _WhereScreenState extends ConsumerState<WhereScreen> {
   final _ctrl = TextEditingController();
   String _q = '';
+  Timer? _typing;
+
+  /// Search when they pause, not on every letter.
+  void _search(String v) {
+    _typing?.cancel();
+    if (v.trim().isEmpty) return setState(() => _q = '');
+    _typing = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) setState(() => _q = v);
+    });
+  }
 
   static const _suggestions = [
     'pay my fees',
@@ -31,6 +43,7 @@ class _WhereScreenState extends ConsumerState<WhereScreen> {
 
   @override
   void dispose() {
+    _typing?.cancel();
     _ctrl.dispose();
     super.dispose();
   }
@@ -48,7 +61,7 @@ class _WhereScreenState extends ConsumerState<WhereScreen> {
               controller: _ctrl,
               autofocus: true,
               textInputAction: TextInputAction.search,
-              onChanged: (v) => setState(() => _q = v),
+              onChanged: _search,
               decoration: InputDecoration(
                 hintText: 'Type it like you would ask a friend…',
                 prefixIcon: const Icon(Icons.explore_rounded),
@@ -110,13 +123,14 @@ class _WhereScreenState extends ConsumerState<WhereScreen> {
             Expanded(
               child: AsyncBody(
                 value: results,
+                onRetry: () => ref.invalidate(smartSearchProvider(_q)),
                 builder: (hits) {
                   if (hits.isEmpty) {
                     return EmptyState(
                       icon: Icons.help_outline_rounded,
                       title: 'Not sure where that goes',
                       subtitle: 'Raise a help request and we will route it to the right office for you.',
-                      action: FilledButton(onPressed: () => context.go('/requests'), child: const Text('Raise a request')),
+                      action: FilledButton(onPressed: () => context.push('/requests'), child: const Text('Raise a request')),
                     );
                   }
                   final best = hits.first;
@@ -126,7 +140,7 @@ class _WhereScreenState extends ConsumerState<WhereScreen> {
                       if (best.kind == 'office')
                         GradientCard(
                           gradient: Brand.primaryGradient,
-                          onTap: () => context.go(best.route),
+                          onTap: () => context.push(best.route),
                           child: Row(
                             children: [
                               const Icon(Icons.near_me_rounded, color: Colors.white, size: 30),
@@ -150,7 +164,7 @@ class _WhereScreenState extends ConsumerState<WhereScreen> {
                         Card(
                           margin: const EdgeInsets.only(bottom: 8),
                           child: ListTile(
-                            onTap: () => context.go(h.route),
+                            onTap: () => context.push(h.route),
                             leading: Icon(_kindIcon(h.kind), color: Brand.violet),
                             title: Text(h.title, style: const TextStyle(fontWeight: FontWeight.w600)),
                             subtitle: Text(h.subtitle),
@@ -170,6 +184,7 @@ class _WhereScreenState extends ConsumerState<WhereScreen> {
   IconData _kindIcon(String k) => switch (k) {
         'office' => Icons.apartment_rounded,
         'announcement' => Icons.campaign_rounded,
+        'news' => Icons.newspaper_rounded,
         'event' => Icons.event_rounded,
         'group' => Icons.groups_rounded,
         'club' => Icons.sports_soccer_rounded,

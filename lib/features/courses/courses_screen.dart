@@ -9,6 +9,7 @@ import '../../data/providers.dart';
 import '../../widgets/confirm_send.dart';
 import '../../widgets/badge.dart';
 import '../../widgets/person_picker.dart';
+import '../../widgets/common.dart';
 import '../../widgets/section.dart';
 import '../attachments/attachments.dart';
 import 'my_units_screen.dart';
@@ -44,7 +45,7 @@ class CoursesScreen extends ConsumerWidget {
             )
           : null,
       body: RefreshIndicator(
-        onRefresh: () async => ref.invalidate(courseNoticesProvider),
+        onRefresh: () => pullRefresh(ref, [courseNoticesProvider.future]),
         child: PageBody(maxWidth: 820, children: [
           if (units.isNotEmpty)
             Card(
@@ -98,7 +99,7 @@ class CoursesScreen extends ConsumerWidget {
           const SectionTitle('Notices'),
           ...notices.when(
             loading: () => [const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))],
-            error: (e, _) => [Text('Could not load: $e')],
+            error: (e, _) => [LoadFailed(e, onRetry: () => ref.invalidate(courseNoticesProvider))],
             data: (list) => list.isEmpty
                 ? [
                     const Padding(

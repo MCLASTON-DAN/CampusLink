@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/theme.dart';
+import '../../data/community_models.dart' show normCode;
 import '../../data/models.dart';
 import '../../data/providers.dart';
 import '../../widgets/common.dart';
@@ -15,23 +18,28 @@ class StudyScreen extends ConsumerStatefulWidget {
   ConsumerState<StudyScreen> createState() => _StudyScreenState();
 }
 
-class _StudyScreenState extends ConsumerState<StudyScreen> with SingleTickerProviderStateMixin {
-  late final _tabs = TabController(length: 2, vsync: this);
+class _StudyScreenState extends ConsumerState<StudyScreen> {
   String _q = '';
+  Timer? _typing;
 
   @override
   void dispose() {
-    _tabs.dispose();
+    _typing?.cancel();
     super.dispose();
+  }
+
+  /// Search when they pause, not on every letter.
+  void _search(String v) {
+    _typing?.cancel();
+    _typing = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) setState(() => _q = v.trim());
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Tutors & study groups'),
-        bottom: TabBar(controller: _tabs, tabs: const [Tab(text: 'Find a tutor'), Tab(text: 'Study groups')]),
-      ),
+      appBar: AppBar(title: const Text('Study groups')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _createGroup,
         icon: const Icon(Icons.group_add_rounded),
@@ -42,16 +50,11 @@ class _StudyScreenState extends ConsumerState<StudyScreen> with SingleTickerProv
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
             child: TextField(
-              onChanged: (v) => setState(() => _q = v.toLowerCase()),
-              decoration: const InputDecoration(hintText: 'Search a subject or course code…', prefixIcon: Icon(Icons.search_rounded)),
+              onChanged: _search,
+              decoration: const InputDecoration(hintText: 'Search a group or course code…', prefixIcon: Icon(Icons.search_rounded)),
             ),
           ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabs,
-              children: [_TutorsTab(query: _q), _GroupsTab(query: _q)],
-            ),
-          ),
+          Expanded(child: _GroupsList(query: _q)),
         ],
       ),
     );
@@ -97,121 +100,60 @@ class _StudyScreenState extends ConsumerState<StudyScreen> with SingleTickerProv
         ],
       )),
     );
-    if (ok != true || name.text.trim().isEmpty) return;
-    final uid = ref.read(repositoryProvider).currentUserSync?.id;
-    await ref.read(repositoryProvider).createStudyGroup(StudyGroup(
-          id: const Uuid().v4(),
-          name: name.text.trim(),
-          courseCode: code.text.trim().toUpperCase(),
-          description: desc.text.trim(),
-          meetingTime: time.text.trim(),
-          location: place.text.trim(),
-          ownerId: uid,
-          memberIds: uid == null ? [] : [uid],
-          privacy: invite ? 'invite' : 'open',
-        ));
-    ref.invalidate(studyGroupsProvider);
-    if (mounted) {
-      _tabs.animateTo(1);
-      showSnack(context, 'Group created');
+    if (ok != true || !mounted) return;
+    if (name.text.trim().length < 3 || code.text.trim().length < 3) {
+      showSnack(context, 'Give the group a name and a course code, like BDA2207.');
+      return;
     }
-  }
-}
-
-class _TutorsTab extends ConsumerWidget {
-  const _TutorsTab({required this.query});
-  final String query;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final data = ref.watch(tutorsProvider);
-    return AsyncBody(
-      value: data,
-      onRetry: () => ref.invalidate(tutorsProvider),
-      builder: (list) {
-        final shown = list
-            .where((t) => query.isEmpty ||
-                t.fullName.toLowerCase().contains(query) ||
-                t.tutorSubjects.any((s) => s.toLowerCase().contains(query)))
-            .toList();
-        if (shown.isEmpty) {
-          return const EmptyState(icon: Icons.person_search_rounded, title: 'No tutor for that yet',
-              subtitle: 'Try another subject, or start a study group instead.');
-        }
-        return ListView.separated(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 90),
-          itemCount: shown.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 10),
-          itemBuilder: (_, i) {
-            final t = shown[i];
-            return Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 26,
-                      backgroundColor: Brand.violet.withValues(alpha: 0.15),
-                      child: Text(t.fullName.split(' ').map((w) => w[0]).take(2).join(),
-                          style: const TextStyle(fontWeight: FontWeight.w800, color: Brand.violet)),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(t.fullName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                          Text('${t.programme ?? ''} · Year ${t.yearOfStudy ?? '-'}', style: Theme.of(context).textTheme.bodySmall),
-                          const SizedBox(height: 6),
-                          Wrap(spacing: 6, runSpacing: 4, children: [
-                            for (final s in t.tutorSubjects) StatusChip(s, color: Brand.teal),
-                          ]),
-                        ],
-                      ),
-                    ),
-                    FilledButton.tonal(
-                      onPressed: () => showSnack(context, 'Request sent to ${t.fullName.split(' ').first}. They will reply in the app.'),
-                      child: const Text('Ask'),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+    final uid = ref.read(repositoryProvider).currentUserSync?.id;
+    final saved = await trySave(
+      context,
+      () => ref.read(repositoryProvider).createStudyGroup(StudyGroup(
+            id: const Uuid().v4(),
+            name: name.text.trim(),
+            courseCode: normCode(code.text),
+            description: desc.text.trim(),
+            meetingTime: time.text.trim().isEmpty ? null : time.text.trim(),
+            location: place.text.trim().isEmpty ? null : place.text.trim(),
+            ownerId: uid,
+            memberIds: uid == null ? [] : [uid],
+            privacy: invite ? 'invite' : 'open',
+          )),
+      done: 'Group created',
     );
+    if (saved) ref.invalidate(studyGroupsProvider);
   }
 }
 
-class _GroupsTab extends ConsumerWidget {
-  const _GroupsTab({required this.query});
+class _GroupsList extends ConsumerWidget {
+  const _GroupsList({required this.query});
   final String query;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final data = ref.watch(studyGroupsProvider);
+    final data = ref.watch(studyGroupsProvider(query));
     final uid = ref.watch(currentUserProvider).valueOrNull?.id;
     final pending = ref.watch(_pendingProvider).valueOrNull ?? const <String>{};
     return AsyncBody(
       value: data,
-      onRetry: () => ref.invalidate(studyGroupsProvider),
-      builder: (list) {
-        final shown = list
-            .where((g) => query.isEmpty ||
-                g.name.toLowerCase().contains(query) ||
-                g.courseCode.toLowerCase().contains(query))
-            .toList();
+      onRetry: () => ref.invalidate(studyGroupsProvider(query)),
+      builder: (shown) {
         if (shown.isEmpty) {
-          return const EmptyState(icon: Icons.groups_rounded, title: 'No groups found', subtitle: 'Be the first to start one!');
+          return EmptyState(
+              icon: Icons.groups_rounded,
+              title: query.isEmpty ? 'No study groups yet' : 'No group matches "$query"',
+              subtitle: 'Be the first to start one!');
         }
-        return ListView.separated(
+        return RefreshIndicator(
+          onRefresh: () => pullRefresh(ref, [studyGroupsProvider(query).future]),
+          child: ListView.separated(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 90),
           itemCount: shown.length,
           separatorBuilder: (_, __) => const SizedBox(height: 10),
           itemBuilder: (_, i) {
             final g = shown[i];
-            final joined = uid != null && g.memberIds.contains(uid);
+            final joined = g.hasMember(uid);
             return Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -226,7 +168,7 @@ class _GroupsTab extends ConsumerWidget {
                         const Text(' Invite only', style: TextStyle(fontSize: 12)),
                       ],
                       const Spacer(),
-                      Text('${g.memberIds.length}/${g.maxMembers} members', style: Theme.of(context).textTheme.bodySmall),
+                      Text('${g.members}/${g.maxMembers} members', style: Theme.of(context).textTheme.bodySmall),
                     ]),
                     const SizedBox(height: 8),
                     Text(g.name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
@@ -238,11 +180,11 @@ class _GroupsTab extends ConsumerWidget {
                     Row(children: [
                       const Icon(Icons.schedule_rounded, size: 16),
                       const SizedBox(width: 4),
-                      Text(g.meetingTime ?? 'TBD'),
+                      Text((g.meetingTime ?? '').isEmpty ? 'Time not set' : g.meetingTime!),
                       const SizedBox(width: 14),
                       const Icon(Icons.place_outlined, size: 16),
                       const SizedBox(width: 4),
-                      Expanded(child: Text(g.location ?? 'TBD', overflow: TextOverflow.ellipsis)),
+                      Expanded(child: Text((g.location ?? '').isEmpty ? 'Place not set' : g.location!, overflow: TextOverflow.ellipsis)),
                       _GroupAction(group: g, joined: joined, pending: pending.contains(g.id)),
                     ]),
                   ],
@@ -250,6 +192,7 @@ class _GroupsTab extends ConsumerWidget {
               ),
             );
           },
+          ),
         );
       },
     );
@@ -275,7 +218,7 @@ class _GroupAction extends ConsumerWidget {
       );
     }
     if (pending) return const OutlinedButton(onPressed: null, child: Text('Requested'));
-    final full = group.memberIds.length >= group.maxMembers;
+    final full = group.isFull;
     return FilledButton(
       onPressed: full
           ? null
@@ -307,7 +250,7 @@ class _GroupAction extends ConsumerWidget {
                   ref.invalidate(studyGroupsProvider);
                 }
               } catch (e) {
-                if (context.mounted) showSnack(context, '$e'.replaceFirst('Exception: ', ''));
+                if (context.mounted) showSnack(context, friendlyError(e));
               }
             },
       child: Text(full ? 'Full' : group.inviteOnly ? 'Ask to join' : 'Join'),

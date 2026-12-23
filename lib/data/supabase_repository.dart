@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -9,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/config.dart';
 import '../core/notify/push.dart';
 
+import 'community_models.dart' show Post;
 import 'community_repository.dart';
 import 'community_supabase.dart';
 import 'models.dart';
@@ -255,9 +255,29 @@ class SupabaseRepository implements CampusRepository {
 
   // ---- announcements ----
   @override
-  Future<List<Announcement>> announcements() async {
-    final rows = await _client.from('announcements').select().order('is_pinned', ascending: false).order('created_at', ascending: false);
+  Future<List<Announcement>> announcements({int limit = 30, DateTime? before}) async {
+    var q = _client.from('announcements').select();
+    if (before != null) q = q.eq('is_pinned', false).lt('created_at', before.toUtc().toIso8601String());
+    final rows = await q.order('is_pinned', ascending: false).order('created_at', ascending: false).limit(limit);
     return rows.map(Announcement.fromMap).toList();
+  }
+
+  @override
+  Future<({List<Announcement> announcements, List<Post> posts})> searchNotices(String word) async {
+    final w = word.replaceAll(RegExp(r'[^A-Za-z0-9]'), ''); // safe inside a filter
+    if (w.length < 2) return (announcements: const <Announcement>[], posts: const <Post>[]);
+    final match = 'title.ilike.*$w*,body.ilike.*$w*';
+    final found = await Future.wait([
+      _client.from('announcements').select().or(match).order('created_at', ascending: false).limit(20),
+      _client.from('posts').select('*, office:publishers!publisher_id(id, kind, name)').eq('status', 'published').or(match).order('published_at', ascending: false).limit(20),
+    ]);
+    return (
+      announcements: found[0].map(Announcement.fromMap).toList(),
+      posts: [
+        for (final r in found[1])
+          Post.fromMap({...r, 'publisher_name': (r['office'] as Map?)?['name'] ?? '', 'publisher_kind': (r['office'] as Map?)?['kind']})
+      ],
+    );
   }
 
   @override
@@ -276,8 +296,42 @@ class SupabaseRepository implements CampusRepository {
   // ---- requests ----
   @override
   Future<List<HelpRequest>> myRequests() async {
-    final rows = await _client.from('help_requests').select().order('updated_at', ascending: false);
-    return rows.map(HelpRequest.fromMap).toList();
+    // Open ones first and all of them; finished ones only the latest 100, so a
+    // busy office's old requests never push a waiting student off the list.
+    final parts = await Future.wait([
+      _allRows((from, to) => _client
+          .from('help_requests')
+          .select()
+          .inFilter('status', ['open', 'in_progress'])
+          .order('updated_at', ascending: false)
+          .order('id')
+          .range(from, to)),
+      _client
+          .from('help_requests')
+          .select()
+          .inFilter('status', ['resolved', 'closed'])
+          .order('updated_at', ascending: false)
+          .limit(100),
+    ]);
+    return [for (final p in parts) ...p.map(HelpRequest.fromMap)];
+  }
+
+  @override
+  Future<HelpRequest?> request(String id) async {
+    final r = await _client.from('help_requests').select().eq('id', id).maybeSingle();
+    return r == null ? null : HelpRequest.fromMap(r);
+  }
+
+  /// The server sends at most 1,000 rows per answer and says nothing about the
+  /// rest. Lists that must be complete are read page by page.
+  static Future<List<Map<String, dynamic>>> _allRows(Future<List<Map<String, dynamic>>> Function(int from, int to) page) async {
+    const size = 1000;
+    final all = <Map<String, dynamic>>[];
+    while (true) {
+      final rows = await page(all.length, all.length + size - 1);
+      all.addAll(rows);
+      if (rows.length < size) return all;
+    }
   }
 
   @override
@@ -375,18 +429,15 @@ class SupabaseRepository implements CampusRepository {
 
   // ---- study ----
   @override
-  Future<List<Profile>> tutors() async {
-    final rows = await _client.from('profiles').select(profileColumns).eq('is_tutor', true).isFilter('closing_at', null);
-    return rows.map(Profile.fromMap).toList();
+  Future<List<StudyGroup>> studyGroups({String query = ''}) async {
+    final rows = await _client.rpc('study_group_list', params: {'p_query': query}) as List;
+    return [for (final r in rows) StudyGroup.fromMap(Map<String, dynamic>.from(r as Map))];
   }
 
   @override
-  Future<List<StudyGroup>> studyGroups() async {
-    final rows = await _client.from('study_groups').select('*, study_group_members(user_id)');
-    return rows.map((m) {
-      final members = (m['study_group_members'] as List? ?? const []).map((e) => e['user_id'].toString()).toList();
-      return StudyGroup.fromMap({...m, 'member_ids': members});
-    }).toList();
+  Future<StudyGroup?> studyGroup(String id) async {
+    final rows = await _client.rpc('study_group_list', params: {'p_id': id}) as List;
+    return rows.isEmpty ? null : StudyGroup.fromMap(Map<String, dynamic>.from(rows.first as Map));
   }
 
   @override
@@ -416,84 +467,45 @@ class SupabaseRepository implements CampusRepository {
       }, toggle: true);
 
   // ---- pulse ----
-  String _voterHash(String pollId) => sha256.convert(utf8.encode('$_uid:$pollId')).toString();
+  /// Counted by the database. Votes themselves can't be read by anyone, and
+  /// "who voted" is kept apart from "what was voted" (0038).
+  final _justVoted = <String, int>{};
 
   @override
   Future<List<PulsePoll>> polls() async {
-    final polls = await _client.from('pulse_polls').select().eq('is_active', true);
-    final votes = await _client.from('pulse_votes').select('poll_id, option_index, voter_hash');
-    return polls.map((p) {
-      final opts = List<String>.from(p['options']);
-      final counts = List.filled(opts.length, 0);
-      int? mine;
-      final myHash = _voterHash(p['id']);
-      for (final v in votes.where((v) => v['poll_id'] == p['id'])) {
-        final idx = v['option_index'] as int;
-        if (idx >= 0 && idx < counts.length) counts[idx]++;
-        if (v['voter_hash'] == myHash) mine = idx;
-      }
-      return PulsePoll.fromMap({...p, 'counts': counts, 'my_vote': mine});
-    }).toList();
+    final rows = await _client.rpc('pulse_board') as List;
+    return [
+      for (final r in rows)
+        PulsePoll.fromMap({...Map<String, dynamic>.from(r as Map), 'my_vote': _justVoted['$_uid|${r['id']}']}),
+    ];
   }
 
   @override
-  Future<void> vote(String pollId, int optionIndex) => writeOnce.run(
-      'pulseVote|$pollId',
-      () => _client.from('pulse_votes').upsert({
-            'poll_id': pollId,
-            'voter_hash': _voterHash(pollId),
-            'option_index': optionIndex,
-          }));
+  Future<void> vote(String pollId, int optionIndex) => writeOnce.run('pulseVote|$pollId', () async {
+        await _client.rpc('cast_pulse_vote', params: {'p_poll': pollId, 'p_option': optionIndex});
+        _justVoted['$_uid|$pollId'] = optionIndex;
+      });
 
   // ---- buddy ----
   @override
-  Future<BuddyPair?> myBuddyPair() async {
-    final row = await _client
-        .from('buddy_pairs')
-        .select()
-        .or('mentee_id.eq.$_uid,mentor_id.eq.$_uid')
-        .order('created_at', ascending: false)
-        .limit(1)
-        .maybeSingle();
-    return row == null ? null : BuddyPair.fromMap(row);
+  Future<List<BuddyPair>> myBuddies() async {
+    final rows = await _client.rpc('my_buddies') as List;
+    return [for (final r in rows) BuddyPair.fromMap(Map<String, dynamic>.from(r as Map))];
   }
 
   @override
-  Future<BuddyPair> requestBuddy() => writeOnce.run('buddy', () async {
-        // Simple matching: pick a mentor with the fewest active mentees.
-        final mentorsRows = await _client.from('profiles').select('id').eq('is_buddy_mentor', true);
-        final pairs = await _client.from('buddy_pairs').select('mentor_id').eq('status', 'matched');
-        String? best;
-        var bestLoad = 1 << 30;
-        for (final m in mentorsRows) {
-          final load = pairs.where((p) => p['mentor_id'] == m['id']).length;
-          if (load < bestLoad) {
-            bestLoad = load;
-            best = m['id'];
-          }
-        }
-        final row = await _client
-            .from('buddy_pairs')
-            .insert({
-              'mentee_id': _uid,
-              'mentor_id': best,
-              'status': best == null ? 'waiting' : 'matched',
-            })
-            .select()
-            .single();
-        return BuddyPair.fromMap(row);
-      });
-
-  @override
-  Future<List<Profile>> mentors() async {
-    final rows = await _client.from('profiles').select(profileColumns).eq('is_buddy_mentor', true).isFilter('closing_at', null);
-    return rows.map(Profile.fromMap).toList();
-  }
+  Future<bool> requestBuddy() => writeOnce.run('buddy', () async => await _client.rpc('request_buddy') == 'matched');
 
   // ---- engagement ----
   @override
   Future<void> submitFeedback({required String topic, required String message, String? sentiment}) => writeOnce.run(
       'feedback|$topic|$message', () => _client.from('feedback').insert({'topic': topic, 'message': message, 'sentiment': sentiment}));
+
+  @override
+  Future<List<FeedbackNote>> feedbackInbox() async {
+    final rows = await _client.from('feedback').select('topic, message, sentiment, created_at').order('created_at', ascending: false).limit(200);
+    return rows.map(FeedbackNote.fromMap).toList();
+  }
 
   @override
   Future<List<CampusEvent>> events() => community.upcomingEvents();
@@ -548,9 +560,14 @@ class SupabaseRepository implements CampusRepository {
     List<ExamEntry> official = [], mine = [];
     try {
       final today = DateTime.now().toIso8601String().substring(0, 10);
-      official = [
-        for (final r in await _client.from('exam_papers').select().gte('exam_date', today)) ExamEntry.fromMap(r, official: true)
-      ];
+      // Only my units. Asking for every paper in the university was slow, and
+      // past 1,000 papers some students' own exams were cut off.
+      if (units.isNotEmpty) {
+        official = [
+          for (final r in await _client.from('exam_papers').select().inFilter('course_code', units.toList()).gte('exam_date', today))
+            ExamEntry.fromMap(r, official: true)
+        ];
+      }
       mine = [for (final r in await _client.from('my_exams').select().gte('exam_date', today)) ExamEntry.fromMap(r)];
     } on PostgrestException {/* database not updated yet */}
     return mergeMyExams(official: official, mine: mine, myUnits: units);
@@ -564,8 +581,11 @@ class SupabaseRepository implements CampusRepository {
   Future<void> deleteMyExam(String id) => _client.from('my_exams').delete().eq('id', id);
 
   @override
-  Future<List<ExamEntry>> examPapers() async =>
-      [for (final r in await _client.from('exam_papers').select().order('exam_date').order('start_time')) ExamEntry.fromMap(r, official: true)];
+  Future<List<ExamEntry>> examPapers() async => [
+        for (final r in await _allRows(
+            (from, to) => _client.from('exam_papers').select().order('exam_date').order('start_time').order('id').range(from, to)))
+          ExamEntry.fromMap(r, official: true)
+      ];
 
   @override
   Future<bool> canManageExams() async {

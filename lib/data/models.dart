@@ -222,6 +222,16 @@ class Profile {
       };
 }
 
+/// One message from the anonymous feedback form (no name is stored anywhere).
+class FeedbackNote {
+  final String topic, message;
+  final String? sentiment;
+  final DateTime createdAt;
+  const FeedbackNote({required this.topic, required this.message, this.sentiment, required this.createdAt});
+  factory FeedbackNote.fromMap(Map<String, dynamic> m) => FeedbackNote(
+      topic: m['topic'] ?? 'Other', message: m['message'] ?? '', sentiment: m['sentiment'], createdAt: _dt(m['created_at']));
+}
+
 class Announcement {
   final String id;
   final String title;
@@ -235,6 +245,20 @@ class Announcement {
   final DateTime? retractedAt;
   final String? retractReason;
   bool get isRetracted => retractedAt != null;
+
+  /// Same rule as announcement_is_for() in 0038: a year, faculty or programme
+  /// the person has not filled in counts as a match, so nobody misses out.
+  bool isFor(Profile? u) {
+    final parts = audience.split(':');
+    if (u == null || parts.length != 2) return true;
+    final mine = switch (parts[0]) {
+      'year' => u.yearOfStudy?.toString(),
+      'faculty' => u.faculty,
+      'programme' => u.programme,
+      _ => null,
+    };
+    return mine == null || mine.trim().isEmpty || mine.toLowerCase() == parts[1].toLowerCase();
+  }
 
   const Announcement({
     required this.id,
@@ -558,6 +582,14 @@ class StudyGroup {
   final int maxMembers;
   final List<String> memberIds;
 
+  /// The live database sends only the number of members and whether I am one,
+  /// never the whole list (0038). Null in demo mode: then [memberIds] is used.
+  final int? memberCount;
+  final bool? joined;
+  int get members => memberCount ?? memberIds.length;
+  bool get isFull => members >= maxMembers;
+  bool hasMember(String? userId) => joined ?? (userId != null && memberIds.contains(userId));
+
   /// 'open' (anyone joins) or 'invite' (ask, the owner approves).
   final String privacy;
   bool get inviteOnly => privacy == 'invite';
@@ -573,6 +605,8 @@ class StudyGroup {
     this.maxMembers = 12,
     this.memberIds = const [],
     this.privacy = 'open',
+    this.memberCount,
+    this.joined,
   });
 
   StudyGroup copyWith({List<String>? memberIds}) => StudyGroup(
@@ -586,6 +620,8 @@ class StudyGroup {
         maxMembers: maxMembers,
         memberIds: memberIds ?? this.memberIds,
         privacy: privacy,
+        memberCount: memberCount,
+        joined: joined,
       );
 
   factory StudyGroup.fromMap(Map<String, dynamic> m) => StudyGroup(
@@ -599,6 +635,8 @@ class StudyGroup {
         maxMembers: m['max_members'] ?? 12,
         memberIds: _strList(m['member_ids']),
         privacy: m['privacy'] ?? 'open',
+        memberCount: (m['member_count'] as num?)?.toInt(),
+        joined: m['joined'] as bool?,
       );
 
   Map<String, dynamic> toMap() => {
@@ -620,7 +658,12 @@ class PulsePoll {
   final String question;
   final List<String> options;
   final List<int> counts;
+
+  /// What I chose. Known only on this phone right after voting (and in demo
+  /// mode): the live database keeps no link between a person and an answer.
   final int? myVote;
+  final bool _voted;
+  bool get voted => _voted || myVote != null;
   final bool isActive;
 
   const PulsePoll({
@@ -629,8 +672,9 @@ class PulsePoll {
     required this.options,
     required this.counts,
     this.myVote,
+    bool voted = false,
     this.isActive = true,
-  });
+  }) : _voted = voted;
 
   int get total => counts.fold(0, (a, b) => a + b);
 
@@ -640,6 +684,7 @@ class PulsePoll {
         options: options,
         counts: counts ?? this.counts,
         myVote: myVote ?? this.myVote,
+        voted: _voted,
         isActive: isActive,
       );
 
@@ -653,6 +698,7 @@ class PulsePoll {
           ? List.filled(opts.length, 0)
           : List<int>.from((m['counts'] as List).map((e) => (e as num).toInt())),
       myVote: m['my_vote'],
+      voted: m['voted'] == true,
       isActive: m['is_active'] ?? true,
     );
   }
@@ -674,20 +720,36 @@ class BuddyPair {
   final String status; // waiting | matched | ended
   final DateTime createdAt;
 
+  /// The other person in the pair, and the private chat for the two of them.
+  final bool iAmMentor;
+  final String? otherName, otherProgramme, chatId;
+  final int? otherYear;
+  bool get isMatched => status == 'matched';
+
   const BuddyPair({
     required this.id,
     required this.menteeId,
     this.mentorId,
     this.status = 'waiting',
     required this.createdAt,
+    this.iAmMentor = false,
+    this.otherName,
+    this.otherProgramme,
+    this.otherYear,
+    this.chatId,
   });
 
   factory BuddyPair.fromMap(Map<String, dynamic> m) => BuddyPair(
         id: m['id'],
-        menteeId: m['mentee_id'],
+        menteeId: m['mentee_id'] ?? '',
         mentorId: m['mentor_id'],
         status: m['status'] ?? 'waiting',
         createdAt: _dt(m['created_at']),
+        iAmMentor: m['i_am_mentor'] == true,
+        otherName: m['other_name'],
+        otherProgramme: m['other_programme'],
+        otherYear: (m['other_year'] as num?)?.toInt(),
+        chatId: m['group_id'],
       );
 
   Map<String, dynamic> toMap() => {
@@ -696,6 +758,11 @@ class BuddyPair {
         'mentor_id': mentorId,
         'status': status,
         'created_at': createdAt.toIso8601String(),
+        'i_am_mentor': iAmMentor,
+        'other_name': otherName,
+        'other_programme': otherProgramme,
+        'other_year': otherYear,
+        'group_id': chatId,
       };
 }
 

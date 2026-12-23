@@ -48,6 +48,7 @@ class _RequestDetailScreenState extends ConsumerState<RequestDetailScreen> {
           );
       ref.invalidate(requestUpdatesProvider(widget.requestId));
       ref.invalidate(myRequestsProvider);
+      ref.invalidate(requestProvider(widget.requestId));
     } catch (_) {
       if (mounted) {
         if (_msg.text.isEmpty) _msg.text = text; // give the words back
@@ -81,6 +82,7 @@ class _RequestDetailScreenState extends ConsumerState<RequestDetailScreen> {
     try {
       await ref.read(repositoryProvider).moveRequest(r.id, pick.id, pick.name);
       ref.invalidate(myRequestsProvider);
+      ref.invalidate(requestProvider(widget.requestId));
       ref.invalidate(requestUpdatesProvider(r.id));
     } catch (_) {
       if (mounted) showSnack(context, 'Could not move it. Check your connection and try again.');
@@ -89,7 +91,7 @@ class _RequestDetailScreenState extends ConsumerState<RequestDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final requests = ref.watch(myRequestsProvider);
+    final request = ref.watch(requestProvider(widget.requestId));
     final updates = ref.watch(requestUpdatesProvider(widget.requestId));
     final offices = ref.watch(officesProvider).valueOrNull ?? [];
     final user = ref.watch(currentUserProvider).valueOrNull;
@@ -103,6 +105,7 @@ class _RequestDetailScreenState extends ConsumerState<RequestDetailScreen> {
             tooltip: 'Refresh',
             onPressed: () {
               ref.invalidate(myRequestsProvider);
+      ref.invalidate(requestProvider(widget.requestId));
               ref.invalidate(requestUpdatesProvider(widget.requestId));
             },
             icon: const Icon(Icons.refresh_rounded),
@@ -110,9 +113,9 @@ class _RequestDetailScreenState extends ConsumerState<RequestDetailScreen> {
         ],
       ),
       body: AsyncBody(
-        value: requests,
-        builder: (list) {
-          final r = list.where((x) => x.id == widget.requestId).firstOrNull;
+        value: request,
+        onRetry: () => ref.invalidate(requestProvider(widget.requestId)),
+        builder: (r) {
           if (r == null) return const EmptyState(icon: Icons.error_outline, title: 'Request not found');
           final office = offices.where((o) => o.id == r.officeId).firstOrNull;
           final canClose = r.status != RequestStatus.closed && r.status != RequestStatus.resolved;
@@ -169,6 +172,7 @@ class _RequestDetailScreenState extends ConsumerState<RequestDetailScreen> {
                     const SectionHeader('Updates'),
                     AsyncBody(
                       value: updates,
+                      onRetry: () => ref.invalidate(requestUpdatesProvider(widget.requestId)),
                       builder: (ups) => Column(
                         children: [
                           for (var i = 0; i < ups.length; i++)

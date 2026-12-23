@@ -13,14 +13,7 @@ import 'tutor_checks.dart';
 import '../account/tutor_offer.dart' show TutorContactCard;
 import '../account/account_api.dart' show TutorOffer;
 
-Future<void> _run(BuildContext context, Future<void> Function() f, {String? ok}) async {
-  try {
-    await f();
-    if (ok != null && context.mounted) showSnack(context, ok);
-  } on CommunityException catch (e) {
-    if (context.mounted) showSnack(context, e.message);
-  }
-}
+Future<bool> _run(BuildContext context, Future<void> Function() f, {String? ok}) => trySave(context, f, done: ok);
 
 Future<String?> _prompt(BuildContext context, String title, {int min = 1, String? hint}) async {
   final c = TextEditingController();
@@ -68,6 +61,7 @@ class CommunityHubScreen extends ConsumerWidget {
           if (mems.any((m) => m.can('manage_members')) || (me?.isSuperAdmin ?? false) || (me?.canEditDirectory ?? false))
             tile(Icons.badge_rounded, 'Team & roles', 'Give office, lecturer or staff roles in one tap', '/team'),
           if (me?.canModerate ?? false) tile(Icons.flag_rounded, 'Reports', 'What students flagged', '/reports'),
+          if (me?.canModerate ?? false) tile(Icons.inbox_rounded, 'Feedback', 'Anonymous messages from students', '/feedback'),
           if (me?.isSuperAdmin ?? false) tile(Icons.approval_rounded, 'Major event requests', 'Super admin only', '/events/requests'),
         ],
       ]),
@@ -178,6 +172,7 @@ class _ClaimsState extends ConsumerState<ClaimsScreen> {
       body: FutureBuilder(
         future: _f,
         builder: (_, s) {
+          if (s.hasError) return LoadFailed(s.error!, onRetry: () => setState(() => _f = api.claimsFor(widget.itemId)));
           if (!s.hasData) return const Center(child: CircularProgressIndicator());
           final l = s.data!;
           if (l.isEmpty) return const EmptyState(icon: Icons.inbox_rounded, title: 'No claims yet');
@@ -237,7 +232,7 @@ class SurveysScreen extends ConsumerWidget {
         onRetry: () => ref.invalidate(surveysProvider),
         builder: (list) => list.isEmpty
             ? const EmptyState(icon: Icons.poll_outlined, title: 'No surveys right now')
-            : ListView(padding: const EdgeInsets.all(12), children: [
+            : RefreshIndicator(onRefresh: () => pullRefresh(ref, [surveysProvider.future]), child: ListView(padding: const EdgeInsets.all(12), children: [
                 for (final s in list)
                   Card(
                     child: ListTile(
@@ -261,7 +256,7 @@ class SurveysScreen extends ConsumerWidget {
                       },
                     ),
                   ),
-              ]),
+              ])),
       ),
     );
   }
@@ -276,10 +271,21 @@ class TakeSurveyScreen extends ConsumerStatefulWidget {
 
 class _TakeState extends ConsumerState<TakeSurveyScreen> {
   final _ans = <String, dynamic>{};
+  bool _busy = false;
   @override
   Widget build(BuildContext context) {
-    final s = ref.watch(surveysProvider).valueOrNull?.where((x) => x.id == widget.surveyId).firstOrNull;
-    if (s == null) return Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
+    final all = ref.watch(surveysProvider);
+    final s = all.valueOrNull?.where((x) => x.id == widget.surveyId).firstOrNull;
+    if (s == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Survey')),
+        body: AsyncBody(
+          value: all,
+          onRetry: () => ref.invalidate(surveysProvider),
+          builder: (_) => const EmptyState(icon: Icons.search_off_rounded, title: 'This survey is not available'),
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: Text(s.title)),
       body: ListView(padding: const EdgeInsets.all(16), children: [
@@ -307,11 +313,17 @@ class _TakeState extends ConsumerState<TakeSurveyScreen> {
         ],
         const SizedBox(height: 20),
         FilledButton(
-          onPressed: () async {
-            await _run(context, () => ref.read(communityProvider).submitSurvey(s.id, _ans), ok: 'Thank you!');
-            if (context.mounted) context.pop();
+          onPressed: _busy ? null : () async {
+            final left = s.questions.where((q) => '${_ans[q.id] ?? ''}'.trim().isEmpty || _ans[q.id] is List && (_ans[q.id] as List).isEmpty).length;
+            if (left > 0) return showSnack(context, left == 1 ? 'One question is not answered yet.' : '$left questions are not answered yet.');
+            setState(() => _busy = true);
+            // Leave the page only when it was saved, so answers are never lost.
+            final saved = await _run(context, () => ref.read(communityProvider).submitSurvey(s.id, _ans), ok: 'Thank you!');
+            if (!context.mounted) return;
+            setState(() => _busy = false);
+            if (saved) context.pop();
           },
-          child: const Text('Send answers'),
+          child: Text(_busy ? 'Sending…' : 'Send answers'),
         ),
       ]),
     );
@@ -469,7 +481,7 @@ class _TutorsScreenState extends ConsumerState<TutorsScreen> {
           // Suggestions: level 2+ only, showing only the units that were checked.
           // Search: everyone who matches, with every unit and a clear label.
           final list = searching ? all.where(_matches).toList() : all.where((t) => t.suggested).toList();
-          return ListView(padding: const EdgeInsets.all(12), children: [
+          final top = <Widget>[
             TextField(
               controller: _q,
               onChanged: (_) => setState(() {}),
@@ -495,8 +507,8 @@ class _TutorsScreenState extends ConsumerState<TutorsScreen> {
                 title: searching ? 'No tutor matches' : 'No suggested tutors yet',
                 subtitle: searching ? null : 'Tutors appear here once their grades are checked. Search to find new tutors.',
               ),
-            for (final t in list)
-              Card(
+          ];
+          Widget card(TutorCard t) => Card(
                 child: Padding(
                   padding: const EdgeInsets.all(14),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -554,8 +566,13 @@ class _TutorsScreenState extends ConsumerState<TutorsScreen> {
                       TutorContactCard(tutorId: t.tutorId, tutorName: t.name.split(' ').first),
                   ]),
                 ),
-              ),
-          ]);
+              );
+          // Only the cards on screen are built, not every tutor at once.
+          return ListView.builder(
+            padding: const EdgeInsets.all(12),
+            itemCount: top.length + list.length,
+            itemBuilder: (_, i) => i < top.length ? top[i] : card(list[i - top.length]),
+          );
         },
       ),
     );
@@ -927,6 +944,7 @@ class _MembersState extends ConsumerState<MembersScreen> {
         FutureBuilder(
           future: _f,
           builder: (_, s) {
+            if (s.hasError) return LoadFailed(s.error!, onRetry: reload);
             if (!s.hasData) return const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator()));
             final list = s.data!;
             final active = list.where((m) => m.state == 'active').toList();
